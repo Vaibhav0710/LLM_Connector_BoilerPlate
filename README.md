@@ -4,8 +4,9 @@ A starter service that connects your backend to LLM providers through one small,
 API keys, and every service you own can list the available models, see how many tokens each one has left, and send
 prompts. No service has to know each provider's API.
 
-> **Status: under construction.** The project skeleton is in place; the endpoints below are the agreed design and
-> are being built test-first. Nothing in the API section works yet. This README is updated as each part lands.
+> **Status: under construction.** Postgres, startup and the health check work today (see
+> [Getting started](#getting-started)). The `/api/v1/*` endpoints below are the agreed design and are being built
+> test-first; they don't work yet. This README is updated as each part lands.
 
 ## Why
 
@@ -179,16 +180,100 @@ Prompt text is never logged.
 
 Java 21 · Spring Boot 4.2 · PostgreSQL + Flyway · JUnit 5, Testcontainers, WireMock · Maven
 
-## Development
+## Getting started
 
-Requirements: Java 21 and Docker (the tests start a real Postgres in a container).
+### 1. Requirements
+
+- **Java 21** (`java -version`)
+- **Docker** (Docker Desktop on Windows/macOS), for Postgres and for the tests
+- Maven is not needed; the project ships the Maven wrapper (`./mvnw`, or `mvnw.cmd` on Windows)
+
+### 2. Create your `.env`
 
 ```bash
-./mvnw verify                          # build and run all tests
-./mvnw test -Dtest=SomeTestClass       # run one test class
+cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
 ```
 
-On Windows use `mvnw.cmd` instead of `./mvnw`.
+Open `.env` and set at least `DB_PASSWORD`. Docker Compose and the app both read this file. It is git-ignored;
+never commit it.
+
+### 3. Start Postgres
+
+```bash
+docker compose up -d --wait   # starts postgres:18 on 127.0.0.1:5433 and waits until it is healthy
+docker compose ps             # should show "(healthy)"
+```
+
+The container uses port **5433** so it doesn't clash with a Postgres already installed on 5432. Change `DB_PORT` in
+`.env` to use another port. Useful commands:
+
+```bash
+docker compose logs -f postgres                                       # follow the database log
+docker compose exec postgres psql -U llm_connector -d llm_connector   # open a SQL shell
+docker compose stop                                                   # stop, keep the data
+docker compose down -v                                                # remove the container AND its data
+```
+
+**Using your own Postgres instead:** create an empty database and a user, then point `DB_HOST`, `DB_PORT`,
+`DB_NAME`, `DB_USERNAME` and `DB_PASSWORD` in `.env` at it. The app creates its tables itself through Flyway on
+startup.
+
+```sql
+CREATE USER llm_connector WITH PASSWORD 'your-password';
+CREATE DATABASE llm_connector OWNER llm_connector;
+```
+
+### 4. Run the app
+
+```bash
+./mvnw spring-boot:run        # Windows: mvnw.cmd spring-boot:run
+```
+
+Check it is up (the database check is part of this):
+
+```bash
+curl http://127.0.0.1:8080/actuator/health
+# {"groups":["liveness","readiness"],"status":"UP"}
+```
+
+Stop it with `Ctrl+C`. The app listens on `127.0.0.1:8080` by default; change `SERVER_ADDRESS` / `SERVER_PORT` in
+`.env`.
+
+### 5. Run the tests
+
+```bash
+./mvnw verify                          # all tests + coverage report in target/site/jacoco/index.html
+./mvnw test -Dtest=SomeTestClass       # one test class
+```
+
+The tests start their own throwaway Postgres container, so Docker must be running, but the database from step 3 is
+not needed.
+
+## Getting API keys
+
+You only need keys for the providers you use. A provider without a key doesn't break anything: its models show
+`available: false`. Put each key in `.env`, then restart the app.
+
+| Provider | Where to create the key | `.env` variable | Notes |
+|---|---|---|---|
+| **Ollama** (local) | No key needed | none | Install from [ollama.com](https://ollama.com), then `ollama pull qwen3.5:4b`. Runs on your machine at `http://localhost:11434`; best for trying the connector for free. |
+| **Groq** | [console.groq.com/keys](https://console.groq.com/keys) | `GROQ_API_KEY` | Has a free tier with rate limits. Model list: [console.groq.com/docs/models](https://console.groq.com/docs/models). |
+| **Google Gemini** | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `GEMINI_API_KEY` | Sign in with a Google account. Has a free tier with rate limits. |
+| **Anthropic (Claude)** | [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys) ([guide](https://platform.claude.com/docs/en/get-api-key)) | `ANTHROPIC_API_KEY` | Paid; needs credits on the account. |
+| **OpenRouter** | [openrouter.ai/keys](https://openrouter.ai/keys) | add your own, e.g. `OPENROUTER_API_KEY` | OpenAI-compatible: add it as an `openai-compatible` provider with base URL `https://openrouter.ai/api/v1`. |
+
+Steps for each provider:
+
+1. Sign in (or sign up) on the provider's page in the table.
+2. Create a new API key and copy it at once; most providers show it only one time.
+3. Paste it into `.env`, for example `GROQ_API_KEY=gsk_...`, with no quotes and no spaces.
+4. Restart the app. The provider's models now show `available: true` in `GET /api/v1/models`.
+
+Free-tier limits change often, so check them on the provider's site. The connector's own token budgets are separate:
+they protect you even when the provider would allow more.
+
+**Keep keys secret.** If a key ends up in git, a log or a screenshot, delete it on the provider's page at once
+and create a new one.
 
 ## License
 
