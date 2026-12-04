@@ -4,9 +4,13 @@ A starter service that connects your backend to LLM providers through one small,
 API keys, and every service you own can list the available models, see how many tokens each one has left, and send
 prompts. No service has to know each provider's API.
 
-> **Status: under construction.** Postgres, startup and the health check work today (see
-> [Getting started](#getting-started)). The `/api/v1/*` endpoints below are the agreed design and are being built
-> test-first; they don't work yet. This README is updated as each part lands.
+> **Status: under construction.** Setup and startup with a health check are in place. The `/api/v1/*` endpoints are
+> the agreed design and are being built test-first; they don't work yet. See the [Roadmap](#roadmap) for what is
+> done.
+
+**Contents:** [Why](#why) · [How it works](#how-it-works) · [Getting started](#getting-started) ·
+[Getting API keys](#getting-api-keys) · [API](#api-planned) · [Configuration](#configuration) ·
+[Security](#security) · [Known limits](#known-limits) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap)
 
 ## Why
 
@@ -14,16 +18,132 @@ Every provider has its own request format, streaming format and error shape, and
 Gemini) have **no API that tells you how many tokens you have left**. This connector solves both:
 
 - **One API for many providers.** OpenAI-compatible APIs (OpenAI, Groq, OpenRouter, Ollama and others), Anthropic and
-  Google Gemini sit behind the same two endpoints.
+  Google Gemini sit behind the same endpoints.
 - **Token budgets you control.** Each model can have a daily and/or monthly token budget. The connector records the
-  usage of every call in Postgres and reports what is used and what is left. When a budget runs out, it refuses the
-  call with a clear `429` instead of letting the bill grow.
+  usage of every call in PostgreSQL and reports what is used and what is left. When a budget runs out, it refuses
+  the call with a clear `429` instead of letting the bill grow.
+
+## How it works
+
+```
+your service ──► POST /api/v1/chat ──► pick the model ──► check its budget ──► provider adapter ──► LLM API
+                                       (404 / 409)        (429)                (502 / 504)
+                                                                                     │
+your service ◄──────────── reply + token usage ◄── record usage in PostgreSQL ◄─────┘
+```
+
+1. **Pick the model:** the `model` field in the body, else the `?model=` query parameter, else the configured default.
+   An unknown id gives `404`; a model whose provider has no API key gives `409`.
+2. **Check the budget:** the tokens used today and this month (UTC) are summed from the usage table. If a cap is
+   reached, the call stops here with `429`.
+3. **Call the provider** through the adapter for its protocol: OpenAI-compatible, Anthropic or Gemini.
+4. **Record usage** from the provider's own token counts, then return the reply.
+
+## Getting started
+
+### 1. Requirements
+
+- **Java 21** (`java -version`)
+- **PostgreSQL** installed locally (any recent version; developed on 18). Docker is not needed.
+- Maven is not needed: the project ships the Maven wrapper (`./mvnw`, or `mvnw.cmd` on Windows).
+
+### 2. Create the databases
+
+Open a SQL shell as a Postgres superuser and run the statements below. Use the Query Tool in pgAdmin, `psql -U postgres`
+on Windows, or `sudo -u postgres psql` on Linux.
+
+```sql
+CREATE USER llm_connector WITH PASSWORD 'choose-a-strong-password';
+CREATE DATABASE llm_connector      OWNER llm_connector;   -- the app's data
+CREATE DATABASE llm_connector_test OWNER llm_connector;   -- used only by the tests
+```
+
+In pgAdmin, run each `CREATE DATABASE` on its own: it can't run inside a multi-statement transaction.
+
+You don't create any tables: the app creates them itself with Flyway the first time it starts.
+
+Check that the login works:
+
+```bash
+psql -h localhost -U llm_connector -d llm_connector -c "select current_user, version();"
+```
+
+On Windows, `psql.exe` is in `C:\Program Files\PostgreSQL\<version>\bin`, which is usually not on `PATH`.
+
+### 3. Create your `.env`
+
+```bash
+cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
+```
+
+Open `.env` and set `DB_PASSWORD` to the password from step 2. All settings are listed in
+[Environment variables](#environment-variables). The file is git-ignored; never commit it.
+
+### 4. Run the app
+
+From the project folder (the app reads `.env` from the folder it is started in):
+
+```bash
+./mvnw spring-boot:run        # Windows: mvnw.cmd spring-boot:run
+```
+
+Check it is up. The health check includes the database connection:
+
+```bash
+curl http://127.0.0.1:8080/actuator/health
+# {"groups":["liveness","readiness"],"status":"UP"}
+```
+
+Stop it with `Ctrl+C`.
+
+### 5. Run the tests
+
+```bash
+./mvnw verify                          # all tests + coverage report in target/site/jacoco/index.html
+./mvnw test -Dtest=SomeTestClass       # one test class
+./mvnw test -Dtest='SomeTestClass#someMethod'   # one test method
+```
+
+The tests use the `llm_connector_test` database from step 2, never the app's own database.
+
+## Getting API keys
+
+You only need keys for the providers you use. A provider without a key doesn't break anything: its models show
+`available: false`. Put each key in `.env`, then restart the app.
+
+| Provider | Where to create the key | `.env` variable | Notes |
+|---|---|---|---|
+| **Ollama** (local) | No key needed | none | Install from [ollama.com](https://ollama.com), then `ollama pull qwen3.5:4b`. Runs on your machine at `http://localhost:11434`; the free way to try the connector. |
+| **Groq** | [console.groq.com/keys](https://console.groq.com/keys) | `GROQ_API_KEY` | Free tier with rate limits. Models: [console.groq.com/docs/models](https://console.groq.com/docs/models). |
+| **Google Gemini** | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `GEMINI_API_KEY` | Sign in with a Google account. Free tier with rate limits. |
+| **Anthropic (Claude)** | [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys) ([guide](https://platform.claude.com/docs/en/get-api-key)) | `ANTHROPIC_API_KEY` | Paid; needs credits on the account. |
+| **OpenRouter** | [openrouter.ai/keys](https://openrouter.ai/keys) | your choice, e.g. `OPENROUTER_API_KEY` | OpenAI-compatible: add it as an `openai-compatible` provider with base URL `https://openrouter.ai/api/v1`. |
+
+For each provider:
+
+1. Sign in (or sign up) on the page in the table.
+2. Create a new API key and copy it at once; most providers show it only one time.
+3. Paste it into `.env`, for example `GROQ_API_KEY=gsk_...`, with no quotes and no spaces.
+4. Restart the app. The provider's models now show `available: true` in `GET /api/v1/models`.
+
+Free-tier limits change often, so check them on the provider's site. The connector's own token budgets are separate:
+they protect you even when the provider would allow more.
+
+**Keep keys secret.** If a key ends up in git, a log or a screenshot, delete it on the provider's page at once
+and create a new one.
 
 ## API (planned)
+
+Base URL: `http://127.0.0.1:8080`. If caller keys are switched on (see [Security](#security)), add
+`-H "X-API-Key: <key>"` to every call.
 
 ### `GET /api/v1/models`
 
 Lists every configured model, whether it can be used (its provider has a key), and its budget.
+
+```bash
+curl http://127.0.0.1:8080/api/v1/models
+```
 
 ```json
 [
@@ -46,20 +166,25 @@ Lists every configured model, whether it can be used (its provider has a key), a
 
 Sends messages to a model and returns the full reply.
 
-```json
-{
-  "model": "groq-gpt-oss-20b",
-  "messages": [
-    { "role": "system", "content": "You are a helpful assistant." },
-    { "role": "user", "content": "Explain idempotency in one paragraph." }
-  ],
-  "maxTokens": 500,
-  "temperature": 0.7
-}
+```bash
+curl -X POST http://127.0.0.1:8080/api/v1/chat \
+  -H "Content-Type: application/json" \
+  -d '{
+        "model": "groq-gpt-oss-20b",
+        "messages": [
+          { "role": "system", "content": "You are a helpful assistant." },
+          { "role": "user", "content": "Explain idempotency in one paragraph." }
+        ],
+        "maxTokens": 500
+      }'
 ```
 
-The model is chosen in this order: the `model` field in the body, then a `?model=` query parameter, then the
-configured default. `maxTokens` and `temperature` are optional.
+| Field | Required | Meaning |
+|---|---|---|
+| `model` | no | Model id from `GET /api/v1/models`. Falls back to `?model=`, then to the configured default. |
+| `messages` | yes | The conversation so far; `role` is `system`, `user` or `assistant`. |
+| `maxTokens` | no | Cap on the reply length. Default: `llm.default-max-tokens` (4096). |
+| `temperature` | no | Sampling temperature, sent where the provider accepts it (see [Known limits](#known-limits)). |
 
 ```json
 {
@@ -73,16 +198,25 @@ configured default. `maxTokens` and `temperature` are optional.
 
 ### `POST /api/v1/chat/stream`
 
-Same request body. The reply streams back as Server-Sent Events: one `delta` event per piece of text, then a `done`
-event carrying the usage, or an `error` event if the provider fails part-way.
+Same request body as `/chat`. The reply streams back as Server-Sent Events: one `delta` event per piece of text,
+then a `done` event with the usage, or an `error` event if the provider fails part-way.
+
+```bash
+curl -N -X POST http://127.0.0.1:8080/api/v1/chat/stream \
+  -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"Write a haiku about databases."}]}'
+```
 
 ```
 event: delta
-data: {"text":"Idempotency means"}
+data: {"text":"Rows rest"}
 
 event: done
-data: {"requestId":"...","model":"groq-gpt-oss-20b","finishReason":"stop","usage":{"promptTokens":31,"completionTokens":118,"totalTokens":149}}
+data: {"requestId":"...","model":"local-qwen","finishReason":"stop","usage":{"promptTokens":14,"completionTokens":19,"totalTokens":33}}
 ```
+
+Errors found before the stream starts (unknown model, no key, budget used up) come back as normal HTTP errors, not
+as events.
 
 ### Errors
 
@@ -99,9 +233,30 @@ Errors use the standard [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) probl
 | 502 | The provider returned an error or could not be reached |
 | 504 | The provider did not answer in time |
 
-## Configuration (planned)
+## Configuration
 
-Providers and models live in `application.yml`; keys come only from environment variables.
+### Environment variables
+
+Set in `.env` (see `.env.example`) or as real environment variables, which take priority.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `DB_HOST`, `DB_PORT` | `localhost`, `5432` | Where PostgreSQL runs |
+| `DB_NAME` | `llm_connector` | The app's database |
+| `DB_SCHEMA` | `public` | Schema for the tables; create it first if it isn't `public` |
+| `DB_USERNAME` | `llm_connector` | Database login |
+| `DB_PASSWORD` | none, **required** | Database password |
+| `TEST_DB_NAME` | `llm_connector_test` | Database used by the tests |
+| `TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD` | same as the `DB_*` values | Only if the test database lives elsewhere or uses another login |
+| `SERVER_ADDRESS` | `127.0.0.1` | Address the app listens on |
+| `SERVER_PORT` | `8080` | Port the app listens on |
+| `CONNECTOR_API_KEYS` | empty (no auth) | Comma-separated caller keys (planned) |
+| `GROQ_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` | empty | Provider keys (planned) |
+
+### Providers and models (planned)
+
+Providers and models will live under `llm:` in `src/main/resources/application.yml`; keys come only from
+environment variables.
 
 ```yaml
 llm:
@@ -143,26 +298,26 @@ llm:
       monthly-token-budget: 1000000
 ```
 
-A provider without a key does not stop the service; its models simply show `available: false`. A mistake in the
-config, such as a model pointing at a provider that doesn't exist, stops the service at startup with a clear
-message.
-
-**Adding a provider** that speaks one of the three supported protocols (`openai-compatible`, `anthropic`, `gemini`)
-needs config only. A provider with a new protocol needs one adapter class.
+- A model without `daily-token-budget` / `monthly-token-budget` has no cap for that window.
+- A provider without a key does not stop the service; its models show `available: false`.
+- A mistake in the config, such as a model pointing at a provider that doesn't exist, stops the service at startup
+  with a clear message.
+- **Adding a provider** that speaks one of the three supported protocols (`openai-compatible`, `anthropic`,
+  `gemini`) needs config only. A provider with a new protocol needs one adapter class.
 
 ## Security
 
 **By default this service has no authentication**, because every team protects its services differently. Two
-safeguards come built in:
+safeguards are built in:
 
 - It listens on `127.0.0.1` only, so other machines cannot reach it unless you change `SERVER_ADDRESS`.
-- Optional caller keys: set `CONNECTOR_API_KEYS` (comma-separated) and every `/api/**` request must send one of
-  them in the `X-API-Key` header.
+- Optional caller keys (planned): set `CONNECTOR_API_KEYS` (comma-separated) and every `/api/**` request must send
+  one of them in the `X-API-Key` header.
 
 **Do not expose this service to the internet without authentication.** Anyone who can reach it can spend your
 provider budgets. Replace or extend the key check with your own auth (OAuth2, mTLS, a gateway) as needed.
 
-Prompt text is never logged.
+Keys are read only from the environment, and prompt text is never logged.
 
 ## Known limits
 
@@ -176,104 +331,29 @@ Prompt text is never logged.
 - **Not in v1:** fallback to another model when one fails or is over budget, cost tracking in money, and tool or
   function calling.
 
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `password authentication failed for user "llm_connector"` | Either `DB_PASSWORD` is not set (`.env` is missing, has no `DB_PASSWORD`, or the app was not started from the project folder), or it doesn't match the password from step 2. Check the password with the `psql` command in step 2. |
+| `database "llm_connector" does not exist` | Run the SQL in step 2. |
+| `Connection refused` on port 5432 | PostgreSQL isn't running, or runs on another host or port. Check `DB_HOST` / `DB_PORT`. On Windows, start the `postgresql-x64-<version>` service. |
+| `Port 8080 was already in use` | Another program uses the port. Set `SERVER_PORT` in `.env`. |
+| `psql: command not found` (Windows) | Use the full path: `"C:\Program Files\PostgreSQL\<version>\bin\psql.exe"`. |
+
+## Roadmap
+
+- [x] Project skeleton (Java 21, Spring Boot 4.2), local PostgreSQL setup, health check
+- [ ] Provider and model configuration with startup checks
+- [ ] Usage table and `GET /api/v1/models` with daily and monthly budgets
+- [ ] `POST /api/v1/chat` with OpenAI-compatible, Anthropic and Gemini adapters
+- [ ] `POST /api/v1/chat/stream` (Server-Sent Events)
+- [ ] Optional caller API keys
+- [ ] End-to-end check against a real local model (Ollama)
+
 ## Tech stack
 
-Java 21 · Spring Boot 4.2 · PostgreSQL + Flyway · JUnit 5, Testcontainers, WireMock · Maven
-
-## Getting started
-
-### 1. Requirements
-
-- **Java 21** (`java -version`)
-- **Docker** (Docker Desktop on Windows/macOS), for Postgres and for the tests
-- Maven is not needed; the project ships the Maven wrapper (`./mvnw`, or `mvnw.cmd` on Windows)
-
-### 2. Create your `.env`
-
-```bash
-cp .env.example .env          # Windows PowerShell: Copy-Item .env.example .env
-```
-
-Open `.env` and set at least `DB_PASSWORD`. Docker Compose and the app both read this file. It is git-ignored;
-never commit it.
-
-### 3. Start Postgres
-
-```bash
-docker compose up -d --wait   # starts postgres:18 on 127.0.0.1:5433 and waits until it is healthy
-docker compose ps             # should show "(healthy)"
-```
-
-The container uses port **5433** so it doesn't clash with a Postgres already installed on 5432. Change `DB_PORT` in
-`.env` to use another port. Useful commands:
-
-```bash
-docker compose logs -f postgres                                       # follow the database log
-docker compose exec postgres psql -U llm_connector -d llm_connector   # open a SQL shell
-docker compose stop                                                   # stop, keep the data
-docker compose down -v                                                # remove the container AND its data
-```
-
-**Using your own Postgres instead:** create an empty database and a user, then point `DB_HOST`, `DB_PORT`,
-`DB_NAME`, `DB_USERNAME` and `DB_PASSWORD` in `.env` at it. The app creates its tables itself through Flyway on
-startup.
-
-```sql
-CREATE USER llm_connector WITH PASSWORD 'your-password';
-CREATE DATABASE llm_connector OWNER llm_connector;
-```
-
-### 4. Run the app
-
-```bash
-./mvnw spring-boot:run        # Windows: mvnw.cmd spring-boot:run
-```
-
-Check it is up (the database check is part of this):
-
-```bash
-curl http://127.0.0.1:8080/actuator/health
-# {"groups":["liveness","readiness"],"status":"UP"}
-```
-
-Stop it with `Ctrl+C`. The app listens on `127.0.0.1:8080` by default; change `SERVER_ADDRESS` / `SERVER_PORT` in
-`.env`.
-
-### 5. Run the tests
-
-```bash
-./mvnw verify                          # all tests + coverage report in target/site/jacoco/index.html
-./mvnw test -Dtest=SomeTestClass       # one test class
-```
-
-The tests start their own throwaway Postgres container, so Docker must be running, but the database from step 3 is
-not needed.
-
-## Getting API keys
-
-You only need keys for the providers you use. A provider without a key doesn't break anything: its models show
-`available: false`. Put each key in `.env`, then restart the app.
-
-| Provider | Where to create the key | `.env` variable | Notes |
-|---|---|---|---|
-| **Ollama** (local) | No key needed | none | Install from [ollama.com](https://ollama.com), then `ollama pull qwen3.5:4b`. Runs on your machine at `http://localhost:11434`; best for trying the connector for free. |
-| **Groq** | [console.groq.com/keys](https://console.groq.com/keys) | `GROQ_API_KEY` | Has a free tier with rate limits. Model list: [console.groq.com/docs/models](https://console.groq.com/docs/models). |
-| **Google Gemini** | [aistudio.google.com/apikey](https://aistudio.google.com/apikey) | `GEMINI_API_KEY` | Sign in with a Google account. Has a free tier with rate limits. |
-| **Anthropic (Claude)** | [platform.claude.com/keys/api-keys](https://platform.claude.com/keys/api-keys) ([guide](https://platform.claude.com/docs/en/get-api-key)) | `ANTHROPIC_API_KEY` | Paid; needs credits on the account. |
-| **OpenRouter** | [openrouter.ai/keys](https://openrouter.ai/keys) | add your own, e.g. `OPENROUTER_API_KEY` | OpenAI-compatible: add it as an `openai-compatible` provider with base URL `https://openrouter.ai/api/v1`. |
-
-Steps for each provider:
-
-1. Sign in (or sign up) on the provider's page in the table.
-2. Create a new API key and copy it at once; most providers show it only one time.
-3. Paste it into `.env`, for example `GROQ_API_KEY=gsk_...`, with no quotes and no spaces.
-4. Restart the app. The provider's models now show `available: true` in `GET /api/v1/models`.
-
-Free-tier limits change often, so check them on the provider's site. The connector's own token budgets are separate:
-they protect you even when the provider would allow more.
-
-**Keep keys secret.** If a key ends up in git, a log or a screenshot, delete it on the provider's page at once
-and create a new one.
+Java 21 · Spring Boot 4.2 · PostgreSQL + Flyway · JUnit 5, WireMock · Maven
 
 ## License
 
