@@ -36,6 +36,11 @@ public record LlmProperties(
             @NotBlank String baseUrl,
             String apiKey,
             @DefaultValue("true") boolean apiKeyRequired) {
+
+        @Override
+        public String toString() {
+            return "Provider[type=" + type + ", baseUrl=" + baseUrl + ", apiKeyRequired=" + apiKeyRequired + "]";
+        }
     }
 
     public record Model(
