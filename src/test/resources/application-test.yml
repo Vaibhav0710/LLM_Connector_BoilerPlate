@@ -1,0 +1,6 @@
+# Tests run against a separate local database so they never touch real usage data.
+spring:
+  datasource:
+    url: jdbc:postgresql://${TEST_DB_HOST:localhost}:${TEST_DB_PORT:5432}/${TEST_DB_NAME:llm_connector_test}?currentSchema=${DB_SCHEMA:public}
+    username: ${TEST_DB_USERNAME:${DB_USERNAME:llm_connector}}
+    password: ${TEST_DB_PASSWORD:${DB_PASSWORD}}
