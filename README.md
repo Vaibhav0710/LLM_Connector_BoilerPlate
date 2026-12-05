@@ -4,8 +4,9 @@ A starter service that connects your backend to LLM providers through one small,
 API keys, and every service you own can list the available models, see how many tokens each one has left, and send
 prompts. No service has to know each provider's API.
 
-> **Status: under construction.** Setup and startup with a health check are in place. The `/api/v1/*` endpoints are
-> the agreed design and are being built test-first; they don't work yet. See the [Roadmap](#roadmap) for what is
+> **Status: under construction.** Setup, startup with a health check, and the provider/model configuration (checked
+> at startup) are in place. The `/api/v1/*` endpoints are the agreed design and are being built test-first; they
+> don't work yet. See the [Roadmap](#roadmap) for what is
 > done.
 
 **Contents:** [Why](#why) · [How it works](#how-it-works) · [Getting started](#getting-started) ·
@@ -251,34 +252,39 @@ Set in `.env` (see `.env.example`) or as real environment variables, which take 
 | `SERVER_ADDRESS` | `127.0.0.1` | Address the app listens on |
 | `SERVER_PORT` | `8080` | Port the app listens on |
 | `CONNECTOR_API_KEYS` | empty (no auth) | Comma-separated caller keys (planned) |
-| `GROQ_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` | empty | Provider keys (planned) |
+| `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Where your local Ollama runs |
+| `GROQ_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` | empty | Provider keys; a provider without its key has its models marked unavailable |
 
-### Providers and models (planned)
+### Providers and models
 
-Providers and models will live under `llm:` in `src/main/resources/application.yml`; keys come only from
-environment variables.
+Providers and models live under `llm:` in
+[`src/main/resources/application.yml`](src/main/resources/application.yml); keys come only from environment
+variables. This is the shipped configuration:
 
 ```yaml
 llm:
-  default-model: local-qwen
-  default-max-tokens: 4096
+  default-model: local-qwen        # used when a request names no model
+  default-max-tokens: 4096         # used when a request sends no maxTokens
+  http:
+    connect-timeout: 10s
+    read-timeout: 120s
   providers:
     ollama:
       type: openai-compatible
-      base-url: http://localhost:11434/v1
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434/v1}
       api-key-required: false
     groq:
       type: openai-compatible
       base-url: https://api.groq.com/openai/v1
       api-key: ${GROQ_API_KEY:}
-    anthropic:
-      type: anthropic
-      base-url: https://api.anthropic.com
-      api-key: ${ANTHROPIC_API_KEY:}
     gemini:
       type: gemini
       base-url: https://generativelanguage.googleapis.com
       api-key: ${GEMINI_API_KEY:}
+    anthropic:
+      type: anthropic
+      base-url: https://api.anthropic.com
+      api-key: ${ANTHROPIC_API_KEY:}
   models:
     - id: local-qwen
       provider: ollama
@@ -298,10 +304,13 @@ llm:
       monthly-token-budget: 1000000
 ```
 
-- A model without `daily-token-budget` / `monthly-token-budget` has no cap for that window.
-- A provider without a key does not stop the service; its models show `available: false`.
-- A mistake in the config, such as a model pointing at a provider that doesn't exist, stops the service at startup
-  with a clear message.
+- A model without `daily-token-budget` / `monthly-token-budget` has no cap for that window. Budgets must be
+  positive numbers.
+- A provider needs a key unless it sets `api-key-required: false`. A provider without its key does not stop the
+  service; its models show `available: false`.
+- A mistake in the config stops the service at startup with a message naming the problem: a model pointing at a
+  provider that doesn't exist, two models with the same `id`, a `default-model` that isn't in the list, a missing
+  `base-url`, or an unknown `type`.
 - **Adding a provider** that speaks one of the three supported protocols (`openai-compatible`, `anthropic`,
   `gemini`) needs config only. A provider with a new protocol needs one adapter class.
 
@@ -335,7 +344,9 @@ Keys are read only from the environment, and prompt text is never logged.
 
 | Problem | Fix |
 |---|---|
-| `password authentication failed for user "llm_connector"` | Either `DB_PASSWORD` is not set (`.env` is missing, has no `DB_PASSWORD`, or the app was not started from the project folder), or it doesn't match the password from step 2. Check the password with the `psql` command in step 2. |
+| `No database password configured. Set DB_PASSWORD in .env ...` | `.env` is missing, has no `DB_PASSWORD`, or the app was not started from the project folder. See step 3. |
+| `password authentication failed for user "llm_connector"` | `DB_PASSWORD` doesn't match the password from step 2. Check it with the `psql` command in step 2. |
+| `Invalid llm configuration: ...` or `Failed to bind properties under 'llm'` | A mistake in the `llm:` section of `application.yml`; the message names the setting. See [Providers and models](#providers-and-models). |
 | `database "llm_connector" does not exist` | Run the SQL in step 2. |
 | `Connection refused` on port 5432 | PostgreSQL isn't running, or runs on another host or port. Check `DB_HOST` / `DB_PORT`. On Windows, start the `postgresql-x64-<version>` service. |
 | `Port 8080 was already in use` | Another program uses the port. Set `SERVER_PORT` in `.env`. |
@@ -344,7 +355,7 @@ Keys are read only from the environment, and prompt text is never logged.
 ## Roadmap
 
 - [x] Project skeleton (Java 21, Spring Boot 4.2), local PostgreSQL setup, health check
-- [ ] Provider and model configuration with startup checks
+- [x] Provider and model configuration with startup checks
 - [ ] Usage table and `GET /api/v1/models` with daily and monthly budgets
 - [ ] `POST /api/v1/chat` with OpenAI-compatible, Anthropic and Gemini adapters
 - [ ] `POST /api/v1/chat/stream` (Server-Sent Events)
