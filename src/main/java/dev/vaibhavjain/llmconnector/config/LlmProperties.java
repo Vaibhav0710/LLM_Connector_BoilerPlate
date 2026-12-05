@@ -22,7 +22,7 @@ import org.springframework.validation.annotation.Validated;
 public record LlmProperties(
         @NotBlank String defaultModel,
         @DefaultValue("4096") @Positive int defaultMaxTokens,
-        @Valid @NotNull Http http,
+        @DefaultValue @Valid @NotNull Http http,
         @NotEmpty Map<String, @Valid Provider> providers,
         @NotEmpty List<@Valid Model> models) {
 

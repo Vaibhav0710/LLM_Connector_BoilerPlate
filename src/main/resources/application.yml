@@ -18,6 +18,49 @@ server:
   address: ${SERVER_ADDRESS:127.0.0.1}
   port: ${SERVER_PORT:8080}
 
+llm:
+  # Used when a request names no model. Ollama needs no key, so a fresh clone works out of the box.
+  default-model: local-qwen
+  default-max-tokens: 4096
+  http:
+    connect-timeout: 10s
+    read-timeout: 120s
+  providers:
+    ollama:
+      type: openai-compatible
+      base-url: ${OLLAMA_BASE_URL:http://localhost:11434/v1}
+      api-key-required: false
+    groq:
+      type: openai-compatible
+      base-url: https://api.groq.com/openai/v1
+      api-key: ${GROQ_API_KEY:}
+    gemini:
+      type: gemini
+      base-url: https://generativelanguage.googleapis.com
+      api-key: ${GEMINI_API_KEY:}
+    anthropic:
+      type: anthropic
+      base-url: https://api.anthropic.com
+      api-key: ${ANTHROPIC_API_KEY:}
+  # Budgets are in tokens per UTC day / month. Leave one out for no cap in that window.
+  models:
+    - id: local-qwen
+      provider: ollama
+      provider-model: qwen3.5:4b
+    - id: groq-gpt-oss-20b
+      provider: groq
+      provider-model: openai/gpt-oss-20b
+      daily-token-budget: 100000
+    - id: gemini-flash
+      provider: gemini
+      provider-model: gemini-3.5-flash
+      daily-token-budget: 100000
+      monthly-token-budget: 2000000
+    - id: claude-opus
+      provider: anthropic
+      provider-model: claude-opus-5-5
+      monthly-token-budget: 1000000
+
 management:
   endpoints:
     web:
