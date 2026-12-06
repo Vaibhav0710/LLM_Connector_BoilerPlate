@@ -4,13 +4,12 @@ A starter service that connects your backend to LLM providers through one small,
 API keys, and every service you own can list the available models, see how many tokens each one has left, and send
 prompts. No service has to know each provider's API.
 
-> **Status: under construction.** Setup, startup with a health check, and the provider/model configuration (checked
-> at startup) are in place. The `/api/v1/*` endpoints are the agreed design and are being built test-first; they
-> don't work yet. See the [Roadmap](#roadmap) for what is
-> done.
+> **Status: under construction.** `GET /api/v1/models` works, with token budgets tracked in PostgreSQL. The chat
+> endpoints are the agreed design and are being built test-first; they don't work yet. See the [Roadmap](#roadmap)
+> for what is done.
 
 **Contents:** [Why](#why) · [How it works](#how-it-works) · [Getting started](#getting-started) ·
-[Getting API keys](#getting-api-keys) · [API](#api-planned) · [Configuration](#configuration) ·
+[Getting API keys](#getting-api-keys) · [API](#api) · [Configuration](#configuration) ·
 [Security](#security) · [Known limits](#known-limits) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap)
 
 ## Why
@@ -95,7 +94,13 @@ curl http://127.0.0.1:8080/actuator/health
 # {"groups":["liveness","readiness"],"status":"UP"}
 ```
 
-Stop it with `Ctrl+C`.
+List the models and their budgets (see [`GET /api/v1/models`](#get-apiv1models)):
+
+```bash
+curl http://127.0.0.1:8080/api/v1/models
+```
+
+On the first start the app creates its `token_usage` table itself (Flyway). Stop it with `Ctrl+C`.
 
 ### 5. Run the tests
 
@@ -133,7 +138,7 @@ they protect you even when the provider would allow more.
 **Keep keys secret.** If a key ends up in git, a log or a screenshot, delete it on the provider's page at once
 and create a new one.
 
-## API (planned)
+## API
 
 Base URL: `http://127.0.0.1:8080`. If caller keys are switched on (see [Security](#security)), add
 `-H "X-API-Key: <key>"` to every call.
@@ -146,24 +151,37 @@ Lists every configured model, whether it can be used (its provider has a key), a
 curl http://127.0.0.1:8080/api/v1/models
 ```
 
+Real output of the shipped configuration, with only `.env`'s database settings filled in (first two models shown):
+
 ```json
 [
+  {
+    "id": "local-qwen",
+    "provider": "ollama",
+    "providerModel": "qwen3.5:4b",
+    "available": true,
+    "budget": { "daily": null, "monthly": null }
+  },
   {
     "id": "groq-gpt-oss-20b",
     "provider": "groq",
     "providerModel": "openai/gpt-oss-20b",
-    "available": true,
+    "available": false,
     "budget": {
-      "daily":   { "limit": 100000, "used": 12450, "remaining": 87550, "resetsAt": "2026-12-06T00:00:00Z" },
+      "daily": { "limit": 100000, "used": 0, "remaining": 100000, "resetsAt": "2026-12-06T00:00:00Z" },
       "monthly": null
     }
   }
 ]
 ```
 
-`null` means that window has no cap. Days and months are counted in UTC.
+- `available` is `false` when the provider needs a key and has none.
+- A `null` window means the model has no cap for it.
+- `used` counts every recorded call since the window began; `remaining` never goes below `0`.
+- **Windows are UTC.** A day runs 00:00–24:00 UTC and a month from the 1st, 00:00 UTC. In India (UTC+5:30) the
+  daily budget therefore resets at **05:30 IST**, not at midnight.
 
-### `POST /api/v1/chat`
+### `POST /api/v1/chat` (planned)
 
 Sends messages to a model and returns the full reply.
 
@@ -197,7 +215,7 @@ curl -X POST http://127.0.0.1:8080/api/v1/chat \
 }
 ```
 
-### `POST /api/v1/chat/stream`
+### `POST /api/v1/chat/stream` (planned)
 
 Same request body as `/chat`. The reply streams back as Server-Sent Events: one `delta` event per piece of text,
 then a `done` event with the usage, or an `error` event if the provider fails part-way.
@@ -356,7 +374,7 @@ Keys are read only from the environment, and prompt text is never logged.
 
 - [x] Project skeleton (Java 21, Spring Boot 4.2), local PostgreSQL setup, health check
 - [x] Provider and model configuration with startup checks
-- [ ] Usage table and `GET /api/v1/models` with daily and monthly budgets
+- [x] Usage table and `GET /api/v1/models` with daily and monthly budgets
 - [ ] `POST /api/v1/chat` with OpenAI-compatible, Anthropic and Gemini adapters
 - [ ] `POST /api/v1/chat/stream` (Server-Sent Events)
 - [ ] Optional caller API keys
