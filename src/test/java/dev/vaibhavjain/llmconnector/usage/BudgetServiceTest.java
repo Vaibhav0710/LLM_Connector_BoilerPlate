@@ -1,6 +1,8 @@
 package dev.vaibhavjain.llmconnector.usage;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
+import static org.assertj.core.api.Assertions.catchThrowableOfType;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.mock;
@@ -81,5 +83,42 @@ class BudgetServiceTest {
 
         assertThat(budget.daily().remaining()).isEqualTo(90L);
         assertThat(budget.monthly().remaining()).isEqualTo(700L);
+    }
+
+    @Test
+    void checkAvailablePassesWhileTokensAreLeft() {
+        when(usageRepository.sumTotalTokensSince("groq-gpt-oss-20b", START_OF_DAY)).thenReturn(99L);
+        when(usageRepository.sumTotalTokensSince("groq-gpt-oss-20b", START_OF_MONTH)).thenReturn(99L);
+
+        assertThatCode(() -> budgetService.checkAvailable(model(100L, 1_000L))).doesNotThrowAnyException();
+    }
+
+    @Test
+    void checkAvailablePassesForAModelWithoutCaps() {
+        assertThatCode(() -> budgetService.checkAvailable(model(null, null))).doesNotThrowAnyException();
+    }
+
+    @Test
+    void checkAvailableRefusesWhenTheDailyBudgetIsSpentAndSaysWhenToRetry() {
+        when(usageRepository.sumTotalTokensSince("groq-gpt-oss-20b", START_OF_DAY)).thenReturn(100L);
+
+        BudgetExceededException ex = catchThrowableOfType(BudgetExceededException.class,
+                () -> budgetService.checkAvailable(model(100L, null)));
+
+        assertThat(ex.window()).isEqualTo("daily");
+        assertThat(ex.resetsAt()).isEqualTo(NEXT_RESET);
+        assertThat(ex.retryAfterSeconds()).isEqualTo(5_400L);
+        assertThat(ex).hasMessageContaining("groq-gpt-oss-20b");
+    }
+
+    @Test
+    void checkAvailableRefusesWhenTheMonthlyBudgetIsSpent() {
+        when(usageRepository.sumTotalTokensSince("groq-gpt-oss-20b", START_OF_DAY)).thenReturn(0L);
+        when(usageRepository.sumTotalTokensSince("groq-gpt-oss-20b", START_OF_MONTH)).thenReturn(1_200L);
+
+        BudgetExceededException ex = catchThrowableOfType(BudgetExceededException.class,
+                () -> budgetService.checkAvailable(model(100L, 1_000L)));
+
+        assertThat(ex.window()).isEqualTo("monthly");
     }
 }
