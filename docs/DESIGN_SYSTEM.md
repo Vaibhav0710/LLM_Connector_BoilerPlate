@@ -68,7 +68,7 @@ RFC 9457 `application/problem+json`:
 | Status | When |
 |---|---|
 | 400 | Invalid request body |
-| 401 | `CONNECTOR_API_KEYS` set and `X-API-Key` missing or wrong |
+| 401 | `CONNECTOR_API_KEYS` set and `X-API-Key` missing or wrong; header `WWW-Authenticate: ApiKey header="X-API-Key"` |
 | 404 | Unknown model id |
 | 409 | Model's provider has no API key |
 | 429 | Daily or monthly budget used up; `Retry-After` header in seconds until reset |

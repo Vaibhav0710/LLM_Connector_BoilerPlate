@@ -1,6 +1,6 @@
 # Security
 
-Last updated 2026-12-08. Parts marked **planned** are agreed but not built yet.
+Last updated 2026-12-08. Everything described here is built.
 
 ## Secrets
 
@@ -8,7 +8,7 @@ Last updated 2026-12-08. Parts marked **planned** are agreed but not built yet.
 |---|---|---|
 | `DB_PASSWORD` (and optional `TEST_DB_PASSWORD`) | `.env` or real env vars | Required; startup stops with a clear message if missing |
 | `GROQ_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` | `.env` or real env vars | Optional; a missing key makes that provider's models `available: false` |
-| `CONNECTOR_API_KEYS` (planned) | `.env` or real env vars | Comma-separated caller keys |
+| `CONNECTOR_API_KEYS` | `.env` or real env vars | Comma-separated caller keys; held in memory only as SHA-256 hashes; `CallerAuthProperties.toString()` shows only the count |
 
 - `.env` is in `.gitignore`. Only `.env.example` (no real values) is committed.
 - `application.yml` holds placeholders like `${GROQ_API_KEY:}`, never values.
@@ -18,9 +18,14 @@ Last updated 2026-12-08. Parts marked **planned** are agreed but not built yet.
 
 ## Authentication and authorization
 
-- **Today: none.** The service is meant to sit inside a team's own network, and every team has its own auth.
-- **Planned:** if `CONNECTOR_API_KEYS` is set, every `/api/**` request needs a matching `X-API-Key` header, compared
-  in constant time; otherwise `401`. Unset means no check. `/actuator/health` stays open.
+- **Off by default.** The service is meant to sit inside a team's own network, and every team has its own auth.
+- **Optional caller keys (built):** if `CONNECTOR_API_KEYS` is set, `ApiKeyFilter` (registered on `/api/*`, first in
+  the chain) requires a matching `X-API-Key` header on every `/api/**` request, including `/chat/stream`; otherwise
+  `401` with `WWW-Authenticate: ApiKey header="X-API-Key"`. Both sides are trimmed, hashed with SHA-256 and compared
+  with `MessageDigest.isEqual` against every key without an early exit. The presented key is never logged or
+  echoed; rejections are logged as method + path only. `/actuator/health` stays open. Unset means no check, and the
+  startup log says so.
+- Server-to-server only: no CORS, and a key in a browser is not a secret.
 - There are no users or roles. Anyone who can reach the API can spend every model's budget.
 
 ## Network exposure
@@ -45,10 +50,10 @@ retention policies apply; check them before sending sensitive data. Ollama runs 
 |---|---|
 | Key leaked through logs or responses | Keys only from env vars; `toString()` overrides; response tests; provider error bodies are never copied into messages, causes, logs or responses (tested) |
 | Key in URLs (proxy and server logs) | Gemini key goes in the `x-goog-api-key` header, never `?key=` |
-| Anyone on the network spending budgets | `127.0.0.1` bind by default; optional `X-API-Key` (planned); README warning |
+| Anyone on the network spending budgets | `127.0.0.1` bind by default; optional `X-API-Key` (built, tested live); README warning |
 | Runaway spend | Per-model daily/monthly token caps return `429` before the provider is called (tested live). Parallel calls can overshoot by about one call each |
 | SQL injection | Fixed SQL with named parameters only (`JdbcClient`) |
-| Timing attack on caller keys | Constant-time comparison (planned) |
+| Timing attack on caller keys | SHA-256 both sides, constant-time compare against every key |
 | Bad config reaching production | Startup validation fails fast on broken references and missing DB password |
 
 ## Hard rules

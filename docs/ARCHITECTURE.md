@@ -1,6 +1,6 @@
 # Architecture
 
-Last updated 2026-12-08. Parts marked **planned** are agreed design that is not built yet.
+Last updated 2026-12-08. Everything in the agreed design is built.
 
 ## Overview
 
@@ -11,7 +11,7 @@ your service ──HTTP──►│ api/ModelsController ──► model/ModelCa
                       └──────────────────────────────────────────────────────────────────────────────┬───────────────┘
                                                                                                      ▼
                                                                     Ollama / Groq / OpenAI-compatible, Anthropic, Gemini
-The X-API-Key filter is planned.
+Optional: ApiKeyFilter in front of /api/* when CONNECTOR_API_KEYS is set.
 ```
 
 ## Components
@@ -40,7 +40,8 @@ The X-API-Key filter is planned.
 | | `ChatMessage`, `ChatRole`, `ChatCommand`, `ChatResult`, `TokenCounts`, `MaxTokensParam` | Protocol-neutral request and result types; `MaxTokensParam` picks `max_tokens` or `max_completion_tokens` per OpenAI-compatible provider |
 | `usage` | `BudgetService.checkAvailable`, `BudgetExceededException` | Refuse with 429 when a cap is spent (monthly checked first, so `Retry-After` is the later reset) |
 | `web` | `ApiExceptionHandler` | RFC 9457 `ProblemDetail` for every error; validation errors list `field: message` lines |
-| `web` (planned) | API-key filter | Optional `X-API-Key` check |
+| `web` | `ApiKeyFilter`, `ApiKeyFilterConfiguration` | Optional caller check on `/api/*` (`X-API-Key`, SHA-256 + constant-time compare, 401 with `WWW-Authenticate`) |
+| `config` | `CallerAuthProperties` | `connector.auth.api-keys` from `CONNECTOR_API_KEYS`; `toString` shows only the count |
 
 ## Data flow
 

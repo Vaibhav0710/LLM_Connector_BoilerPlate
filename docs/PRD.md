@@ -26,7 +26,7 @@ It is a template to fork and own, not a hosted product or a library.
 ## Non-goals
 
 - Billing in money. Budgets count tokens, not currency.
-- Built-in user accounts or caller authorization (only an optional shared API-key check is planned).
+- Built-in user accounts or caller authorization (only an optional shared API-key check is included).
 - Fallback chains (try model B when model A fails), caching, prompt templates, tool calling, images, embeddings.
 - Exact provider-side balances: "tokens left" is the connector's own ledger, not the provider's numbers.
 
@@ -56,7 +56,7 @@ It is a template to fork and own, not a hosted product or a library.
 | F9 | `maxTokens` defaults to `llm.default-max-tokens` (4096) | Done |
 | F10 | Three adapters: OpenAI-compatible, Anthropic, Gemini | Done (only OpenAI-compatible checked live, against Ollama; Anthropic and Gemini against WireMock) |
 | F11 | `POST /api/v1/chat/stream`: SSE `delta` events, then `done` with usage, or `error`; aborted and usage-less streams are still recorded | Done |
-| F12 | Optional caller auth: if `CONNECTOR_API_KEYS` is set, every `/api/**` request needs a matching `X-API-Key` (constant-time compare), else `401` | Planned |
+| F12 | Optional caller auth: if `CONNECTOR_API_KEYS` is set, every `/api/**` request needs a matching `X-API-Key` (constant-time compare), else `401` | Done |
 
 ## Non-functional requirements
 
@@ -84,7 +84,7 @@ It is a template to fork and own, not a hosted product or a library.
 | 3 | Usage ledger, budget windows, `GET /api/v1/models` | Done 2026-12-06 |
 | 4 | `POST /api/v1/chat`, three adapters, error mapping, 429 | Done 2026-12-08 |
 | 5 | `POST /api/v1/chat/stream` (SSE) | Done 2026-12-08 |
-| 6 | Optional `X-API-Key` filter, live checks, code review, final docs | Next |
+| 6 | Optional `X-API-Key` filter, live checks, code review, final docs | Done 2026-12-08 |
 
 ## Open questions
 

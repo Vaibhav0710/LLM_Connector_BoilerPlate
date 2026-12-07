@@ -42,9 +42,11 @@ Tests mirror the main packages under `src/test/java/dev/vaibhavjain/llmconnector
 | `chat.ChatStreamTaskTest` | Unit (mock `SseEmitter`) | 4 | Keep-alive timing, a gone caller noticed by the keep-alive, the 30-minute limit sends `error` |
 | `chat.ChatStreamControllerTest` | `@SpringBootTest` + MockMvc + WireMock on the test DB (not transactional; ledger emptied before and after) | 5 | `delta`…`done` and the ledger row, 404/429/400 as plain problems before the stream, provider error as an `error` event |
 | `chat.ChatControllerTest` | `@SpringBootTest` + MockMvc + WireMock on the test DB | 10 | Every status (200, 400 ×3, 404, 409, 429 with `Retry-After`, 502, 504) and the ledger row |
+| `web.ApiKeyFilterTest` | Unit (mock servlet request) | 9 | No keys = open, blank entries ignored, missing/wrong/partial/empty key = 401 with `WWW-Authenticate` and no echo, any configured key accepted, trimming both sides, `toString` hides keys |
+| `web.ApiKeyAuthTest` | `@SpringBootTest` + MockMvc, keys on | 6 | `/models`, `/chat` and `/chat/stream` refused without a key, wrong key refused, right key served, health open |
 | `api.ModelsControllerTest` | `@SpringBootTest` + MockMvc on the test DB | 6 | `/api/v1/models` shape, order, budgets, keys never exposed |
 
-Status 2026-12-08: **132 tests, all passing; 96% instruction coverage.**
+Status 2026-12-08: **147 tests in 21 classes, all passing (`./mvnw clean verify`); 96% instruction coverage.**
 
 ## Test environment and data
 

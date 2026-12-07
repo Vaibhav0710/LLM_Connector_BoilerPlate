@@ -34,7 +34,7 @@ settings, three adapters, registry), `chat` (the chat endpoint), `web` (error ha
 - The budget sum is served by an index-only scan (`(model_id, created_at) INCLUDE (total_tokens)`).
 - A single injected `Clock` lets tests freeze time at 2026-12-31 22:30 UTC to cover day, month and year rollover.
 
-**Results (2026-12-08).** 132 tests pass (`./mvnw clean verify`), 96% instruction coverage. `/chat/stream` streamed a
+**Results (2026-12-08).** 147 tests pass (`./mvnw clean verify`), 96% instruction coverage. Every planned feature works. `/chat/stream` streamed a
 93-second answer live under a 5 s idle timeout, and a mid-stream hang-up was recorded as `ABORTED` within 8 s. `POST /api/v1/chat` returned
 a real reply from local Ollama (`qwen3.5:4b`, 508 tokens, one ledger row), and a 50-token cap returned a live 429
 with the right `Retry-After`. Anthropic and Gemini are tested only against WireMock. Earlier (2026-12-06), a real run on the local
@@ -43,13 +43,27 @@ correct budgets (only `local-qwen` available, since no keys were set).
 
 **Challenges.** See the log below (misleading DB error, key leak via record `toString`, Boot 4 package moves).
 
-**Future scope.** Optional caller API keys, then possibly fallback chains, cost
+**Future scope.** Live tests against the real Anthropic and Gemini APIs, then possibly fallback chains, cost
 estimates per model, a configurable budget time zone, and a reservation scheme for hard caps.
 
 **References.** Provider API docs (Anthropic Messages API, Google Gemini API, OpenAI Chat Completions), Spring Boot
 4.2 reference, PostgreSQL 18 docs, RFC 9457 (Problem Details).
 
 ## Part 2: Log (newest first)
+
+### 2026-12-08: Step 6 done (optional caller keys); all planned features built
+- **Built:** `ApiKeyFilter` on `/api/*` when `CONNECTOR_API_KEYS` is set: SHA-256 of both sides, `MessageDigest.isEqual`
+  against every key with no early exit, `401` problem with `WWW-Authenticate: ApiKey header="X-API-Key"`, key never
+  logged or echoed, health left open, startup log line saying whether the check is on.
+- **Review findings:** added `WWW-Authenticate` (RFC 9110 requires it on 401); trimmed the presented key like the
+  configured ones; added full-app tests for a wrong key and for `/chat/stream`. **Declined:** letting CORS preflights
+  through (there is no CORS support, and browser-held keys are not secret, so the README says server-to-server only);
+  adding `type`/`instance` to the 401 body (the other problem responses do not carry them either, so shapes already
+  match); lowering rejection logs to DEBUG (failed credentials are worth seeing; the default bind is `127.0.0.1`).
+- **Verified live:** with a generated key, `/api/v1/models` and `/api/v1/chat` without or with a wrong key → 401,
+  right key → 200, `/actuator/health` → 200 without a key; the key appeared 0 times in the log.
+- **Lesson:** `./mvnw verify` keeps old surefire reports, so counts summed from them can include deleted tests; use
+  `clean verify` for numbers that go into docs (a stale report inflated three earlier counts by one).
 
 ### 2026-12-08: Step 5 done (`POST /api/v1/chat/stream`)
 - **Finding (experiment before coding):** Spring's `JdkClientHttpRequestFactory` read timeout limits the whole body,

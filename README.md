@@ -4,9 +4,9 @@ A starter service that connects your backend to LLM providers through one small,
 API keys, and every service you own can list the available models, see how many tokens each one has left, and send
 prompts. No service has to know each provider's API.
 
-> **Status: under construction.** `GET /api/v1/models`, `POST /api/v1/chat` and `POST /api/v1/chat/stream` work,
-> with token budgets tracked and enforced in PostgreSQL (checked end to end against a local Ollama model). Optional
-> caller keys are not built yet. See the [Roadmap](#roadmap).
+> **Status: all planned features work** (`GET /api/v1/models`, `POST /api/v1/chat`, `POST /api/v1/chat/stream`,
+> token budgets, optional caller keys). Checked end to end against a local Ollama model; the Anthropic and Gemini
+> adapters are tested only against mock servers that use the providers' documented response formats (no keys were used). See the [Roadmap](#roadmap).
 
 **Contents:** [Why](#why) · [How it works](#how-it-works) · [Getting started](#getting-started) ·
 [Getting API keys](#getting-api-keys) · [API](#api) · [Configuration](#configuration) ·
@@ -289,7 +289,7 @@ Set in `.env` (see `.env.example`) or as real environment variables, which take 
 | `TEST_DB_HOST`, `TEST_DB_PORT`, `TEST_DB_USERNAME`, `TEST_DB_PASSWORD` | same as the `DB_*` values | Only if the test database lives elsewhere or uses another login |
 | `SERVER_ADDRESS` | `127.0.0.1` | Address the app listens on |
 | `SERVER_PORT` | `8080` | Port the app listens on |
-| `CONNECTOR_API_KEYS` | empty (no auth) | Comma-separated caller keys (planned) |
+| `CONNECTOR_API_KEYS` | empty (no auth) | Comma-separated caller keys; when set, `/api/**` needs `X-API-Key` |
 | `OLLAMA_BASE_URL` | `http://localhost:11434/v1` | Where your local Ollama runs |
 | `GROQ_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` | empty | Provider keys; a provider without its key has its models marked unavailable |
 
@@ -361,8 +361,13 @@ llm:
 safeguards are built in:
 
 - It listens on `127.0.0.1` only, so other machines cannot reach it unless you change `SERVER_ADDRESS`.
-- Optional caller keys (planned): set `CONNECTOR_API_KEYS` (comma-separated) and every `/api/**` request must send
-  one of them in the `X-API-Key` header.
+- Optional caller keys: set `CONNECTOR_API_KEYS` (comma-separated) and every `/api/**` request must send one of
+  them in the `X-API-Key` header, or it gets `401`. `/actuator/health` stays open. Keys are kept only as SHA-256
+  hashes and compared in constant time; the startup log says whether the check is on. Generate a key with
+  `openssl rand -hex 32` (or `python -c "import secrets; print(secrets.token_hex(32))"`), and give each calling
+  service its own key so one can be revoked alone.
+- The keys are for **server-to-server** calls. There is no CORS support, and a key shipped to a browser is not a
+  secret: put a backend in front for browser apps.
 
 **Do not expose this service to the internet without authentication.** Anyone who can reach it can spend your
 provider budgets. Replace or extend the key check with your own auth (OAuth2, mTLS, a gateway) as needed.
@@ -408,7 +413,7 @@ Keys are read only from the environment, and prompt text is never logged.
 - [x] Usage table and `GET /api/v1/models` with daily and monthly budgets
 - [x] `POST /api/v1/chat` with OpenAI-compatible, Anthropic and Gemini adapters
 - [x] `POST /api/v1/chat/stream` (Server-Sent Events)
-- [ ] Optional caller API keys
+- [x] Optional caller API keys (`CONNECTOR_API_KEYS` / `X-API-Key`)
 - [x] End-to-end check of `/chat` against a real local model (Ollama), including a live `429`
 - [x] End-to-end check of `/chat/stream` (a 93 s stream, keep-alives, and a mid-stream hang-up recorded as aborted)
 
