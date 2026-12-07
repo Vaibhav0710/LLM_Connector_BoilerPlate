@@ -9,6 +9,7 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -16,6 +17,7 @@ import org.springframework.boot.test.context.TestConfiguration;
 import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Primary;
+import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.web.servlet.assertj.MockMvcTester;
 import org.springframework.transaction.annotation.Transactional;
@@ -46,6 +48,15 @@ class ModelsControllerTest {
 
     @Autowired
     private UsageRepository usageRepository;
+
+    @Autowired
+    private JdbcClient jdbcClient;
+
+    /** Start from an empty ledger; the delete is rolled back with the rest of the test. */
+    @BeforeEach
+    void emptyLedger() {
+        jdbcClient.sql("delete from token_usage").update();
+    }
 
     private void recordUsage(String modelId, int prompt, int completion, Instant at) {
         usageRepository.save(new TokenUsage(UUID.randomUUID(), modelId, prompt, completion, UsageStatus.COMPLETED, at));
