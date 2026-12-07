@@ -3,6 +3,7 @@ package dev.vaibhavjain.llmconnector.chat;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -24,6 +25,7 @@ import dev.vaibhavjain.llmconnector.provider.ProviderException;
 import dev.vaibhavjain.llmconnector.provider.ProviderRegistry;
 import dev.vaibhavjain.llmconnector.provider.ProviderSettings;
 import dev.vaibhavjain.llmconnector.provider.ProviderType;
+import dev.vaibhavjain.llmconnector.provider.StreamProgress;
 import dev.vaibhavjain.llmconnector.provider.TokenCounts;
 import dev.vaibhavjain.llmconnector.usage.BudgetExceededException;
 import dev.vaibhavjain.llmconnector.usage.BudgetService;
@@ -34,6 +36,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
@@ -164,5 +167,120 @@ class ChatServiceTest {
 
         assertThat(response.content()).isEqualTo("Hello!");
         assertThat(response.usage().totalTokens()).isEqualTo(21);
+    }
+
+    private PreparedChat prepared() {
+        return chatService.prepare(new ChatRequest("groq-gpt-oss-20b", MESSAGES, null, null), null);
+    }
+
+    @Test
+    void streamPassesEachPieceOnAndRecordsTheCompletedUsage() {
+        doAnswer(call -> {
+            StreamProgress progress = call.getArgument(1);
+            progress.activity();
+            progress.promptTokens(5);
+            progress.text("Hel");
+            progress.text("lo");
+            progress.completionTokens(2);
+            progress.finishReason("stop");
+            return null;
+        }).when(adapter).stream(any(), any());
+        List<String> pieces = new ArrayList<>();
+        PreparedChat chat = prepared();
+
+        ChatResponse done = chatService.stream(chat, pieces::add);
+
+        assertThat(pieces).containsExactly("Hel", "lo");
+        assertThat(done.requestId()).isEqualTo(chat.requestId());
+        assertThat(done.content()).isEqualTo("Hello");
+        assertThat(done.usage()).isEqualTo(new ChatResponse.Usage(5, 2, 7));
+        TokenUsage usage = recordedUsage();
+        assertThat(usage.requestId()).isEqualTo(chat.requestId());
+        assertThat(usage.status()).isEqualTo(UsageStatus.COMPLETED);
+        assertThat(usage.totalTokens()).isEqualTo(7);
+    }
+
+    @Test
+    void callerWhoLeavesMidStreamIsRecordedAsAbortedWithTheUsageSoFar() {
+        doAnswer(call -> {
+            StreamProgress progress = call.getArgument(1);
+            progress.activity();
+            progress.promptTokens(5);
+            progress.text("Hel");
+            return null;
+        }).when(adapter).stream(any(), any());
+        ClientDisconnectedException gone = new ClientDisconnectedException(null);
+
+        assertThatThrownBy(() -> chatService.stream(prepared(), text -> {
+            throw gone;
+        })).isSameAs(gone);
+
+        TokenUsage usage = recordedUsage();
+        assertThat(usage.status()).isEqualTo(UsageStatus.ABORTED);
+        assertThat(usage.promptTokens()).isEqualTo(5);
+        assertThat(usage.completionTokens()).isZero();
+    }
+
+    @Test
+    void providerFailureAfterTheStreamStartedIsRecordedAsAborted() {
+        doAnswer(call -> {
+            StreamProgress progress = call.getArgument(1);
+            progress.activity();
+            progress.promptTokens(25);
+            throw new ProviderException("Provider 'groq' reported an error during the stream: overloaded_error");
+        }).when(adapter).stream(any(), any());
+
+        assertThatThrownBy(() -> chatService.stream(prepared(), text -> { }))
+                .isInstanceOf(ProviderException.class);
+        assertThat(recordedUsage().status()).isEqualTo(UsageStatus.ABORTED);
+    }
+
+    @Test
+    void providerFailureBeforeAnyDataRecordsNothing() {
+        doThrow(new ProviderException("Provider 'groq' answered HTTP 401")).when(adapter).stream(any(), any());
+        PreparedChat chat = prepared();
+
+        assertThatThrownBy(() -> chatService.stream(chat, text -> { })).isInstanceOf(ProviderException.class);
+        verify(usageRepository, never()).save(any());
+    }
+
+    @Test
+    void streamWithoutReportedUsageIsRecordedAsUsageUnknown() {
+        doAnswer(call -> {
+            StreamProgress progress = call.getArgument(1);
+            progress.activity();
+            progress.text("Hi");
+            return null;
+        }).when(adapter).stream(any(), any());
+
+        ChatResponse done = chatService.stream(prepared(), text -> { });
+
+        assertThat(done.usage()).isNull();
+        assertThat(recordedUsage().status()).isEqualTo(UsageStatus.USAGE_UNKNOWN);
+    }
+
+    @Test
+    void prepareRunsTheSameChecksAsChat() {
+        doThrow(new BudgetExceededException("groq-gpt-oss-20b", "daily", NOW, 1L))
+                .when(budgetService).checkAvailable(groqModel);
+
+        assertThatThrownBy(this::prepared).isInstanceOf(BudgetExceededException.class);
+        verify(adapter, never()).stream(any(), any());
+    }
+
+    @Test
+    void unexpectedFailureAfterTheStreamStartedIsStillRecordedAsAborted() {
+        doAnswer(call -> {
+            StreamProgress progress = call.getArgument(1);
+            progress.activity();
+            progress.promptTokens(40);
+            throw new IllegalStateException("unexpected event shape");
+        }).when(adapter).stream(any(), any());
+
+        assertThatThrownBy(() -> chatService.stream(prepared(), text -> { }))
+                .isInstanceOf(IllegalStateException.class);
+        TokenUsage usage = recordedUsage();
+        assertThat(usage.status()).isEqualTo(UsageStatus.ABORTED);
+        assertThat(usage.promptTokens()).isEqualTo(40);
     }
 }

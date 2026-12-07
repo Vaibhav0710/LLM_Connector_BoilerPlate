@@ -6,7 +6,10 @@ import dev.vaibhavjain.llmconnector.model.ModelDefinition;
 import dev.vaibhavjain.llmconnector.model.ModelUnavailableException;
 import dev.vaibhavjain.llmconnector.provider.ChatCommand;
 import dev.vaibhavjain.llmconnector.provider.ChatResult;
+import dev.vaibhavjain.llmconnector.provider.ProviderAdapter;
 import dev.vaibhavjain.llmconnector.provider.ProviderRegistry;
+import dev.vaibhavjain.llmconnector.provider.StreamListener;
+import dev.vaibhavjain.llmconnector.provider.StreamProgress;
 import dev.vaibhavjain.llmconnector.provider.TokenCounts;
 import dev.vaibhavjain.llmconnector.usage.BudgetService;
 import dev.vaibhavjain.llmconnector.usage.TokenUsage;
@@ -20,8 +23,9 @@ import org.springframework.dao.DataAccessException;
 import org.springframework.stereotype.Service;
 
 /**
- * One chat call: pick the model, check its key and budget, call the provider, record the usage. Failed calls are
- * not recorded, because the provider reported no usage for them.
+ * One chat call: pick the model, check its key and budget, call the provider, record the usage. A call that fails
+ * before the provider sent anything is not recorded, because the provider reported no usage for it. A stream that
+ * stops part-way (caller left, provider failed) is recorded as {@code ABORTED} with the usage known so far.
  */
 @Service
 public class ChatService {
@@ -45,21 +49,57 @@ public class ChatService {
         this.defaultMaxTokens = properties.defaultMaxTokens();
     }
 
-    public ChatResponse chat(ChatRequest request, String queryModel) {
+    /**
+     * Runs every check that can refuse a call before anything is sent: unknown model (404), no key (409), budget
+     * used up (429).
+     */
+    public PreparedChat prepare(ChatRequest request, String queryModel) {
         ModelDefinition model = modelCatalog.resolve(request.model(), queryModel);
         if (!model.isAvailable()) {
             throw new ModelUnavailableException(model.id(), model.provider().name());
         }
         budgetService.checkAvailable(model);
-
         int maxTokens = request.maxTokens() != null ? request.maxTokens() : defaultMaxTokens;
         ChatCommand command = new ChatCommand(
                 model.provider(), model.providerModel(), request.messages(), maxTokens, request.temperature());
-        ChatResult result = providerRegistry.adapterFor(model.provider().type()).chat(command);
+        return new PreparedChat(UUID.randomUUID(), model, command);
+    }
 
-        UUID requestId = UUID.randomUUID();
-        record(toUsage(requestId, model.id(), result.usage()));
-        return new ChatResponse(requestId, model.id(), result.content(), result.finishReason(),
+    public ChatResponse chat(ChatRequest request, String queryModel) {
+        PreparedChat chat = prepare(request, queryModel);
+        ChatResult result = adapterFor(chat).chat(chat.command());
+        record(chat, result.usage(), result.usage() == null ? UsageStatus.USAGE_UNKNOWN : UsageStatus.COMPLETED);
+        return toResponse(chat, result);
+    }
+
+    /**
+     * Streams the reply, passing each piece of text to {@code listener}, and returns the finished reply. If the
+     * listener throws {@link ClientDisconnectedException}, the provider read stops and that exception is rethrown
+     * after the call is recorded.
+     */
+    public ChatResponse stream(PreparedChat chat, StreamListener listener) {
+        StreamProgress progress = new StreamProgress(listener);
+        try {
+            adapterFor(chat).stream(chat.command(), progress);
+        } catch (RuntimeException ex) {
+            // Caller left, provider failed, or something unexpected: once the provider has sent data it may have
+            // billed, so the usage known so far is recorded whatever the cause.
+            if (ex instanceof ClientDisconnectedException || progress.started()) {
+                record(chat, progress.usage(), UsageStatus.ABORTED);
+            }
+            throw ex;
+        }
+        ChatResult result = progress.toResult();
+        record(chat, result.usage(), result.usage() == null ? UsageStatus.USAGE_UNKNOWN : UsageStatus.COMPLETED);
+        return toResponse(chat, result);
+    }
+
+    private ProviderAdapter adapterFor(PreparedChat chat) {
+        return providerRegistry.adapterFor(chat.model().provider().type());
+    }
+
+    private static ChatResponse toResponse(PreparedChat chat, ChatResult result) {
+        return new ChatResponse(chat.requestId(), chat.model().id(), result.content(), result.finishReason(),
                 ChatResponse.Usage.of(result.usage()));
     }
 
@@ -67,20 +107,15 @@ public class ChatService {
      * The provider has already answered and been paid, so a ledger failure must not cost the caller the reply. It is
      * logged loudly instead, because the budget will undercount this call.
      */
-    private void record(TokenUsage usage) {
+    private void record(PreparedChat chat, TokenCounts counts, UsageStatus status) {
+        TokenCounts known = counts == null ? new TokenCounts(0, 0) : counts;
+        TokenUsage usage = new TokenUsage(chat.requestId(), chat.model().id(), known.promptTokens(),
+                known.completionTokens(), status, clock.instant());
         try {
             usageRepository.save(usage);
         } catch (DataAccessException ex) {
             log.error("Could not record usage of request {} (model {}, {} tokens); budgets will undercount it",
                     usage.requestId(), usage.modelId(), usage.totalTokens(), ex);
         }
-    }
-
-    private TokenUsage toUsage(UUID requestId, String modelId, TokenCounts counts) {
-        if (counts == null) {
-            return new TokenUsage(requestId, modelId, 0, 0, UsageStatus.USAGE_UNKNOWN, clock.instant());
-        }
-        return new TokenUsage(requestId, modelId, counts.promptTokens(), counts.completionTokens(),
-                UsageStatus.COMPLETED, clock.instant());
     }
 }
