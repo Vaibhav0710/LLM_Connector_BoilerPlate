@@ -7,6 +7,7 @@ import dev.vaibhavjain.llmconnector.config.LlmProperties;
 import dev.vaibhavjain.llmconnector.config.LlmProperties.Http;
 import dev.vaibhavjain.llmconnector.config.LlmProperties.Model;
 import dev.vaibhavjain.llmconnector.config.LlmProperties.Provider;
+import dev.vaibhavjain.llmconnector.provider.MaxTokensParam;
 import dev.vaibhavjain.llmconnector.provider.ProviderType;
 import java.time.Duration;
 import java.util.List;
@@ -17,8 +18,8 @@ class ModelCatalogTest {
 
     private static final Http HTTP = new Http(Duration.ofSeconds(10), Duration.ofSeconds(120));
     private static final Map<String, Provider> PROVIDERS = Map.of(
-            "ollama", new Provider(ProviderType.OPENAI_COMPATIBLE, "http://localhost:11434/v1", null, false),
-            "groq", new Provider(ProviderType.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "", true));
+            "ollama", new Provider(ProviderType.OPENAI_COMPATIBLE, "http://localhost:11434/v1", null, false, MaxTokensParam.MAX_TOKENS),
+            "groq", new Provider(ProviderType.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1", "", true, MaxTokensParam.MAX_TOKENS));
     private static final List<Model> MODELS = List.of(
             new Model("local-qwen", "ollama", "qwen3.5:4b", null, null),
             new Model("groq-gpt-oss-20b", "groq", "openai/gpt-oss-20b", 100_000L, 2_000_000L));

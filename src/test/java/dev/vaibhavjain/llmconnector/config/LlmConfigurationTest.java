@@ -4,6 +4,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import dev.vaibhavjain.llmconnector.model.InvalidLlmConfigException;
 import dev.vaibhavjain.llmconnector.model.ModelCatalog;
+import dev.vaibhavjain.llmconnector.provider.MaxTokensParam;
 import dev.vaibhavjain.llmconnector.provider.ProviderType;
 import java.time.Duration;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,21 @@ class LlmConfigurationTest {
             assertThat(properties.http().connectTimeout()).isEqualTo(Duration.ofSeconds(10));
             assertThat(properties.http().readTimeout()).isEqualTo(Duration.ofSeconds(120));
         });
+    }
+
+    @Test
+    void providersSendMaxTokensUnlessConfiguredOtherwise() {
+        runner.run(context -> assertThat(
+                context.getBean(ModelCatalog.class).resolve(null, null).provider().maxTokensParam())
+                .isEqualTo(MaxTokensParam.MAX_TOKENS));
+    }
+
+    @Test
+    void bindsMaxCompletionTokensForProvidersThatNeedIt() {
+        runner.withPropertyValues("llm.providers.ollama.max-tokens-param=max_completion_tokens")
+                .run(context -> assertThat(
+                        context.getBean(ModelCatalog.class).resolve(null, null).provider().maxTokensParam())
+                        .isEqualTo(MaxTokensParam.MAX_COMPLETION_TOKENS));
     }
 
     @Test

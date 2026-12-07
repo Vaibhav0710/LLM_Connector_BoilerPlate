@@ -47,7 +47,8 @@ public class ModelCatalog {
     private static Map<String, ProviderSettings> toProviderSettings(Map<String, LlmProperties.Provider> providers) {
         Map<String, ProviderSettings> settings = new LinkedHashMap<>();
         providers.forEach((name, provider) -> settings.put(name, new ProviderSettings(
-                name, provider.type(), provider.baseUrl(), provider.apiKey(), provider.apiKeyRequired())));
+                name, provider.type(), provider.baseUrl(), provider.apiKey(), provider.apiKeyRequired(),
+                provider.maxTokensParam())));
         return settings;
     }
 

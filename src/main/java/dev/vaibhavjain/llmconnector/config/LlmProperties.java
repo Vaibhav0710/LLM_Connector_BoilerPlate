@@ -1,5 +1,6 @@
 package dev.vaibhavjain.llmconnector.config;
 
+import dev.vaibhavjain.llmconnector.provider.MaxTokensParam;
 import dev.vaibhavjain.llmconnector.provider.ProviderType;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
@@ -35,11 +36,13 @@ public record LlmProperties(
             @NotNull ProviderType type,
             @NotBlank String baseUrl,
             String apiKey,
-            @DefaultValue("true") boolean apiKeyRequired) {
+            @DefaultValue("true") boolean apiKeyRequired,
+            @DefaultValue("max-tokens") @NotNull MaxTokensParam maxTokensParam) {
 
         @Override
         public String toString() {
-            return "Provider[type=" + type + ", baseUrl=" + baseUrl + ", apiKeyRequired=" + apiKeyRequired + "]";
+            return "Provider[type=" + type + ", baseUrl=" + baseUrl + ", apiKeyRequired=" + apiKeyRequired
+                    + ", maxTokensParam=" + maxTokensParam + "]";
         }
     }
 

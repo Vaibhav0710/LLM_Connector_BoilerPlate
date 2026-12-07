@@ -11,7 +11,7 @@ class ProviderSettingsTest {
 
     private static ProviderSettings settings(String apiKey, boolean apiKeyRequired) {
         return new ProviderSettings("groq", ProviderType.OPENAI_COMPATIBLE, "https://api.groq.com/openai/v1",
-                apiKey, apiKeyRequired);
+                apiKey, apiKeyRequired, MaxTokensParam.MAX_TOKENS);
     }
 
     @Test

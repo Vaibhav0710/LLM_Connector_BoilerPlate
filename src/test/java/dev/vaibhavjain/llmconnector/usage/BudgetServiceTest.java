@@ -9,6 +9,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import dev.vaibhavjain.llmconnector.model.ModelDefinition;
+import dev.vaibhavjain.llmconnector.provider.MaxTokensParam;
 import dev.vaibhavjain.llmconnector.provider.ProviderSettings;
 import dev.vaibhavjain.llmconnector.provider.ProviderType;
 import java.time.Clock;
@@ -30,7 +31,7 @@ class BudgetServiceTest {
 
     private static ModelDefinition model(Long dailyBudget, Long monthlyBudget) {
         ProviderSettings groq = new ProviderSettings("groq", ProviderType.OPENAI_COMPATIBLE,
-                "https://api.groq.com/openai/v1", "gsk_test", true);
+                "https://api.groq.com/openai/v1", "gsk_test", true, MaxTokensParam.MAX_TOKENS);
         return new ModelDefinition("groq-gpt-oss-20b", groq, "openai/gpt-oss-20b", dailyBudget, monthlyBudget);
     }
 
