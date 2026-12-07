@@ -423,4 +423,5 @@ Java 21 · Spring Boot 4.2 · PostgreSQL + Flyway · JUnit 5, WireMock · Maven
 
 ## License
 
-Not chosen yet.
+[MIT](LICENSE): use, change and ship it in your own services, commercial ones included. Keep the copyright and
+license notice in copies of the code.

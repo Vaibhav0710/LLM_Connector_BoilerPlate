@@ -88,7 +88,7 @@ It is a template to fork and own, not a hosted product or a library.
 
 ## Open questions
 
-- **License:** MIT or Apache-2.0? Not chosen yet; until then the code is not licensed for reuse.
+- **License:** decided 2026-12-08: MIT (`LICENSE`).
 - **Budget time zone:** windows are UTC (the daily reset is 05:30 IST). Keep UTC or make the zone configurable?
 - **Concurrent overshoot:** the check-then-call design lets parallel calls overshoot a cap. Accepted and documented
   for now; a reservation scheme could come later if anyone needs a hard cap.

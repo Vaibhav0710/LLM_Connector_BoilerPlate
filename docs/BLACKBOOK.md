@@ -51,6 +51,11 @@ estimates per model, a configurable budget time zone, and a reservation scheme f
 
 ## Part 2: Log (newest first)
 
+### 2026-12-08: MIT license
+- **Decision (owner):** MIT, so teams can clone and use the template in their own services, commercial ones
+  included, with only the copyright notice to keep. Apache-2.0 was the alternative (adds a patent grant); MIT was
+  chosen as the simplest. `LICENSE` added, `pom.xml` names it, README updated.
+
 ### 2026-12-08: Step 6 done (optional caller keys); all planned features built
 - **Built:** `ApiKeyFilter` on `/api/*` when `CONNECTOR_API_KEYS` is set: SHA-256 of both sides, `MessageDigest.isEqual`
   against every key with no early exit, `401` problem with `WWW-Authenticate: ApiKey header="X-API-Key"`, key never
