@@ -34,7 +34,8 @@ settings, three adapters, registry), `chat` (the chat endpoint), `web` (error ha
 - The budget sum is served by an index-only scan (`(model_id, created_at) INCLUDE (total_tokens)`).
 - A single injected `Clock` lets tests freeze time at 2026-12-31 22:30 UTC to cover day, month and year rollover.
 
-**Results (2026-12-08).** 93 tests pass (`./mvnw verify`), 97% instruction coverage. `POST /api/v1/chat` returned
+**Results (2026-12-08).** 132 tests pass (`./mvnw clean verify`), 96% instruction coverage. `/chat/stream` streamed a
+93-second answer live under a 5 s idle timeout, and a mid-stream hang-up was recorded as `ABORTED` within 8 s. `POST /api/v1/chat` returned
 a real reply from local Ollama (`qwen3.5:4b`, 508 tokens, one ledger row), and a 50-token cap returned a live 429
 with the right `Retry-After`. Anthropic and Gemini are tested only against WireMock. Earlier (2026-12-06), a real run on the local
 `llm_connector` database: Flyway created `connector.token_usage`, and `GET /api/v1/models` returned all 4 models with
@@ -42,13 +43,33 @@ correct budgets (only `local-qwen` available, since no keys were set).
 
 **Challenges.** See the log below (misleading DB error, key leak via record `toString`, Boot 4 package moves).
 
-**Future scope.** `/chat` and `/chat/stream`, optional caller API keys, then possibly fallback chains, cost
+**Future scope.** Optional caller API keys, then possibly fallback chains, cost
 estimates per model, a configurable budget time zone, and a reservation scheme for hard caps.
 
 **References.** Provider API docs (Anthropic Messages API, Google Gemini API, OpenAI Chat Completions), Spring Boot
 4.2 reference, PostgreSQL 18 docs, RFC 9457 (Problem Details).
 
 ## Part 2: Log (newest first)
+
+### 2026-12-08: Step 5 done (`POST /api/v1/chat/stream`)
+- **Finding (experiment before coding):** Spring's `JdkClientHttpRequestFactory` read timeout limits the whole body,
+  not silence: a steady Ollama stream was cut ~8 s after its headers with an 8 s timeout. Kept for `/chat` (a total
+  limit makes sense there); streams use a second client with no read timeout plus our own idle watchdog.
+- **Incident:** closing the response did not wake a read blocked in the JDK client; the stream only ended when the
+  server hung up. **Fix:** the watchdog also interrupts the reading thread and clears the interrupt afterwards.
+- **Incident:** WireMock's chunked dribble sent no bytes until the end, so it could not test stream timing. **Fix:**
+  stream timing tests use a real JDK `HttpServer`.
+- **Live finding:** a caller who hung up while the model was thinking was only noticed ~28 s later (first text),
+  while Ollama kept generating. **Fix:** `:keep-alive` comments at most every 5 s on provider activity; re-tested:
+  noticed in 7-8 s.
+- **Review findings fixed:** no timeout before response headers; the 30-minute stream limit ended without an `error`
+  event; unexpected exceptions skipped the `ABORTED` row; writing to a slow caller counted as provider silence (and
+  could be interrupted); a race could fire a stale timeout (now a generation counter); SSE comment lines (e.g.
+  OpenRouter's `: OPENROUTER PROCESSING`) did not reset the idle timer.
+- **Decision:** a stream that fails after the provider sent data is recorded as `ABORTED` with the usage so far; one
+  that fails before any data records nothing (same rule as `/chat`).
+- **Verified live (Ollama):** 93 s stream under a 5 s idle timeout (371 deltas, usage 29 + 3,267), keep-alives during
+  thinking, hang-up recorded as `ABORTED`, 404 before the stream. Not verified live: Anthropic and Gemini streaming.
 
 ### 2026-12-08: Step 4 done (`POST /api/v1/chat`)
 - **Built:** three adapters, `ProviderRegistry`, `ChatService`, `ChatController`, `ApiExceptionHandler`,

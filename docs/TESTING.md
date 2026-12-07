@@ -32,15 +32,19 @@ Tests mirror the main packages under `src/test/java/dev/vaibhavjain/llmconnector
 | `config.DatabasePasswordCheckTest` | Unit (`MockEnvironment`) | 4 | Missing, blank and present password |
 | `usage.BudgetServiceTest` | Unit (Mockito, fixed `Clock`) | 9 | Day/month windows, rollover at 2026-12-31 22:30 UTC, no caps, remaining ≥ 0, `checkAvailable` refusals and `Retry-After` |
 | `usage.UsageRepositoryTest` | `@JdbcTest` on the test DB | 4 | Insert, sum since, exclusions, duplicate `request_id` rejected |
-| `provider.OpenAiCompatibleAdapterTest` | WireMock | 10 | Request body and Bearer key, `max_completion_tokens` option, usage, missing usage, error without body, no choices, timeout (incl. body stall), unreachable |
-| `provider.AnthropicAdapterTest` | WireMock | 5 | Headers, top-level `system`, never `temperature`, text blocks, stop reasons, errors |
-| `provider.GeminiAdapterTest` | WireMock | 7 | Key in header not URL, roles, `systemInstruction`, thinking tokens counted, blocked prompts, errors |
+| `provider.OpenAiCompatibleAdapterTest` | WireMock | 13 | Request body and Bearer key, `max_completion_tokens` option, usage, missing usage, error without body, no choices, timeout (incl. body stall), unreachable; streaming chunks, `stream_options.include_usage`, error status |
+| `provider.AnthropicAdapterTest` | WireMock | 7 | Headers, top-level `system`, never `temperature`, text blocks, stop reasons, errors; stream events (input tokens from `message_start`, output from `message_delta`), mid-stream `error` event |
+| `provider.GeminiAdapterTest` | WireMock | 9 | Key in header not URL, roles, `systemInstruction`, thinking tokens counted, blocked prompts, errors; `?alt=sse` stream, blocked stream |
 | `provider.ProviderRegistryTest` | Unit | 3 | Lookup; startup failure on a missing or duplicate adapter |
-| `chat.ChatServiceTest` | Unit (Mockito) | 7 | Default `maxTokens`, 409/429 before any provider call, nothing recorded on failure, `USAGE_UNKNOWN`, reply kept when the ledger write fails |
+| `provider.SseParserTest` | Unit | 7 | Data events, multi-line data, comments and event names ignored, CRLF, every line reported |
+| `provider.ProviderStreamsTest` | Real JDK `HttpServer` | 9 | Steady stream longer than the idle timeout, silence, no headers, comment keep-alives, slow caller not counted, error status without body, handler exception passed through, no interrupt left behind |
+| `chat.ChatServiceTest` | Unit (Mockito) | 14 | Default `maxTokens`, 409/429 before any provider call, nothing recorded on failure, `USAGE_UNKNOWN`, reply kept when the ledger write fails; streams: completed, caller left (`ABORTED` with usage so far), provider or unexpected failure after start, failure before start |
+| `chat.ChatStreamTaskTest` | Unit (mock `SseEmitter`) | 4 | Keep-alive timing, a gone caller noticed by the keep-alive, the 30-minute limit sends `error` |
+| `chat.ChatStreamControllerTest` | `@SpringBootTest` + MockMvc + WireMock on the test DB (not transactional; ledger emptied before and after) | 5 | `delta`…`done` and the ledger row, 404/429/400 as plain problems before the stream, provider error as an `error` event |
 | `chat.ChatControllerTest` | `@SpringBootTest` + MockMvc + WireMock on the test DB | 10 | Every status (200, 400 ×3, 404, 409, 429 with `Retry-After`, 502, 504) and the ledger row |
 | `api.ModelsControllerTest` | `@SpringBootTest` + MockMvc on the test DB | 6 | `/api/v1/models` shape, order, budgets, keys never exposed |
 
-Status 2026-12-08: **93 tests, all passing; 97% instruction coverage.**
+Status 2026-12-08: **132 tests, all passing; 96% instruction coverage.**
 
 ## Test environment and data
 
@@ -61,6 +65,8 @@ Status 2026-12-08: **93 tests, all passing; 97% instruction coverage.**
   only against WireMock. As of 2026-12-08: OpenAI-compatible checked live against Ollama; Anthropic and Gemini only
   against WireMock (no keys).
 - Adapter tests use a 5 s read timeout so a cold first call never fails; only timeout tests use a short one.
+- Stream timing is tested against a real JDK `HttpServer`, not WireMock: WireMock's chunked dribble holds the whole
+  body back, so it cannot show the difference between a steady stream and a silent one (found 2026-12-08).
 
 ## Always test
 

@@ -45,11 +45,16 @@ Response: `{ "requestId": uuid, "model": string, "content": string, "finishReaso
 `finishReason` is `stop`, `length`, `blocked` (provider refused the prompt) or the provider's own value in lower
 case. `usage` is `null` when the provider reported none. `completionTokens` includes hidden thinking tokens.
 
-## `POST /api/v1/chat/stream` (planned)
+## `POST /api/v1/chat/stream` (built)
 
-Same request. SSE events: `delta` (`{"text": "..."}`) any number of times, then exactly one of `done` (with
-`requestId`, `model`, `finishReason` and `usage`) or `error` (a problem object). Errors found before the stream
-starts (404, 409, 429) are normal HTTP errors, not events.
+Same request. Errors found before the stream starts (400, 404, 409, 429) are normal problem responses, not events.
+Then `text/event-stream`:
+
+- `delta`: `{"text": string}`, any number of times, in order.
+- `:keep-alive` comment lines, at most every 5 s while the provider is busy without text. Clients ignore them.
+- Exactly one closing event: `done` (`{"requestId", "model", "finishReason", "usage"}`, same meanings as `/chat`,
+  `usage` may be `null`) or `error` (`{"title", "status", "detail"}`; 502 provider error, 504 provider silent for
+  `read-timeout` or the 30-minute stream limit, 500 unexpected).
 
 ## Errors
 

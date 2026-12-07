@@ -11,7 +11,7 @@ your service ──HTTP──►│ api/ModelsController ──► model/ModelCa
                       └──────────────────────────────────────────────────────────────────────────────┬───────────────┘
                                                                                                      ▼
                                                                     Ollama / Groq / OpenAI-compatible, Anthropic, Gemini
-/chat/stream and the X-API-Key filter are planned.
+The X-API-Key filter is planned.
 ```
 
 ## Components
@@ -32,9 +32,11 @@ your service ──HTTP──►│ api/ModelsController ──► model/ModelCa
 | | `TokenUsage`, `UsageStatus`, `BudgetWindow`, `ModelBudget` | Records for a ledger row and the budget view |
 | `api` | `ModelsController`, `ModelResponse` | `GET /api/v1/models` |
 | `config` | `ProviderHttpConfiguration` | The one `RestClient` all adapters share: JDK HTTP client pinned to HTTP/1.1 (plain-http h2c upgrades get reset by some servers), timeouts from `llm.http` |
-| `chat` | `ChatController`, `ChatService`, `ChatRequest`, `ChatResponse` | `POST /api/v1/chat`: resolve, check key and budget, call the adapter, record usage. A failed ledger write is logged and the reply still returned. `/chat/stream` is planned |
+| `chat` | `ChatController`, `ChatService`, `ChatRequest`, `ChatResponse`, `PreparedChat` | `POST /api/v1/chat` and `/chat/stream`: resolve, check key and budget (`prepare`), call the adapter, record usage. A failed ledger write is logged and the reply still returned |
+| | `ChatStreamTask`, `StreamEvents`, `ClientDisconnectedException` | Runs one stream on a worker thread: `delta` / `done` / `error` events, keep-alives, disconnect detection, the 30-minute limit |
 | `provider` | `ProviderAdapter`, `OpenAiCompatibleAdapter`, `AnthropicAdapter`, `GeminiAdapter`, `ProviderRegistry` | One adapter per protocol; the registry picks by `ProviderType` and fails at startup unless each type has exactly one adapter |
 | | `ProviderCalls`, `FinishReasons`, `Conversations` | Shared helpers: map HTTP failures to `ProviderException` (502) / `ProviderTimeoutException` (504) without provider bodies; normalise finish reasons; split system text from the conversation |
+| | `ProviderStreams`, `SseParser`, `StreamProgress`, `StreamListener`, `ProviderJson` | Read provider SSE with an idle (not total) timeout; collect text, usage and finish reason as they arrive; parse events without passing on their text on failure |
 | | `ChatMessage`, `ChatRole`, `ChatCommand`, `ChatResult`, `TokenCounts`, `MaxTokensParam` | Protocol-neutral request and result types; `MaxTokensParam` picks `max_tokens` or `max_completion_tokens` per OpenAI-compatible provider |
 | `usage` | `BudgetService.checkAvailable`, `BudgetExceededException` | Refuse with 429 when a cap is spent (monthly checked first, so `Retry-After` is the later reset) |
 | `web` | `ApiExceptionHandler` | RFC 9457 `ProblemDetail` for every error; validation errors list `field: message` lines |
@@ -51,9 +53,17 @@ Four models with both caps set cost at most 8 small index-only queries.
 (404) → provider has no key (409) → `BudgetService.checkAvailable` (429 + `Retry-After` = seconds to `resetsAt`) →
 `ProviderRegistry` → adapter calls the provider (502 on error, 504 on timeout) → `ChatService` writes one
 `token_usage` row with the provider's own counts (`USAGE_UNKNOWN` with 0 tokens if it sent none) → reply. A failed
-provider call records nothing. **`/chat/stream` (planned)** is the same up to the adapter, then relays
-SSE `delta` events and writes the row when the stream ends (`ABORTED` if the client hangs up, `USAGE_UNKNOWN` if the
-provider sent no usage).
+provider call records nothing.
+
+**`POST /api/v1/chat/stream` (built).** `ChatController` runs the same checks through `ChatService.prepare`, so every
+refusal is a normal HTTP error. It then returns an `SseEmitter` and hands a `ChatStreamTask` to the application task
+executor (virtual threads). The task calls `ChatService.stream`, which calls the adapter's `stream` with a
+`StreamProgress`. `ProviderStreams` sends the request on a client with no total timeout and reads the provider's
+SSE: an `IdleWatch` ends the call (interrupt + close) when the provider sends nothing, not even a comment line, for
+`read-timeout`, from the moment the request is sent; it is paused while we write to our own caller. Each piece of text
+becomes a `delta` event; any provider activity without text sends a `:keep-alive` comment at most every 5 s. The task
+ends with `done` or `error`. Ledger: `COMPLETED` / `USAGE_UNKNOWN` at the end; `ABORTED` with the usage so far if the
+caller left or anything failed after the provider sent data; nothing if it failed before.
 
 ## Tech stack
 
@@ -62,7 +72,7 @@ provider sent no usage).
 | Language | Java 21 |
 | Framework | Spring Boot 4.2.0 (`spring-boot-starter-webmvc`, `-jdbc`, `-flyway`, `-validation`, `-actuator`), Jackson 3, virtual threads |
 | Database | PostgreSQL 18 (local service), Flyway migrations, `JdbcClient` (no JPA) |
-| HTTP to providers | Spring `RestClient` on the JDK `HttpClient` (`spring-boot-starter-restclient`), HTTP/1.1 |
+| HTTP to providers | Spring `RestClient` on the JDK `HttpClient` (`spring-boot-starter-restclient`), HTTP/1.1; two clients: whole replies (total read timeout) and streams (idle timeout only) |
 | Build | Maven wrapper; JaCoCo 0.8.13 |
 | Tests | JUnit 5, AssertJ, Mockito, `MockMvcTester`, `ApplicationContextRunner`, WireMock 3.13.2 (for adapters) |
 

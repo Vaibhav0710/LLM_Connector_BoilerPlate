@@ -4,8 +4,8 @@ A starter service that connects your backend to LLM providers through one small,
 API keys, and every service you own can list the available models, see how many tokens each one has left, and send
 prompts. No service has to know each provider's API.
 
-> **Status: under construction.** `GET /api/v1/models` and `POST /api/v1/chat` work, with token budgets tracked and
-> enforced in PostgreSQL (checked end to end against a local Ollama model). Streaming (`/chat/stream`) and optional
+> **Status: under construction.** `GET /api/v1/models`, `POST /api/v1/chat` and `POST /api/v1/chat/stream` work,
+> with token budgets tracked and enforced in PostgreSQL (checked end to end against a local Ollama model). Optional
 > caller keys are not built yet. See the [Roadmap](#roadmap).
 
 **Contents:** [Why](#why) · [How it works](#how-it-works) · [Getting started](#getting-started) ·
@@ -226,7 +226,7 @@ curl -X POST http://127.0.0.1:8080/api/v1/chat \
   hundred tokens (a one-sentence reply from `qwen3.5:4b` used 480).
 - `temperature` must be between 0 and 2. `messages` needs at least one `user` or `assistant` message.
 
-### `POST /api/v1/chat/stream` (planned)
+### `POST /api/v1/chat/stream`
 
 Same request body as `/chat`. The reply streams back as Server-Sent Events: one `delta` event per piece of text,
 then a `done` event with the usage, or an `error` event if the provider fails part-way.
@@ -238,15 +238,24 @@ curl -N -X POST http://127.0.0.1:8080/api/v1/chat/stream \
 ```
 
 ```
-event: delta
-data: {"text":"Rows rest"}
+:keep-alive
 
-event: done
-data: {"requestId":"...","model":"local-qwen","finishReason":"stop","usage":{"promptTokens":14,"completionTokens":19,"totalTokens":33}}
+event:delta
+data:{"text":"Rows rest"}
+
+event:done
+data:{"requestId":"...","model":"local-qwen","finishReason":"stop","usage":{"promptTokens":14,"completionTokens":19,"totalTokens":33}}
 ```
 
-Errors found before the stream starts (unknown model, no key, budget used up) come back as normal HTTP errors, not
-as events.
+- Errors found before the stream starts (bad body, unknown model, no key, budget used up) come back as normal HTTP
+  errors with a problem body, not as events.
+- After that the stream ends with exactly one `done` or one `error` event. `error` carries `title`, `status`
+  (`502` provider error, `504` provider silent too long or the 30-minute stream limit reached) and `detail`.
+- `:keep-alive` lines are SSE comments, which SSE clients ignore. They are sent at most every 5 s while the model
+  is busy without sending text (hidden thinking), so a caller who has left is noticed and the provider call is
+  stopped.
+- A stream has no limit on its length as long as the provider keeps sending; it fails with `504` only when the
+  provider sends nothing for `llm.http.read-timeout` (120 s). The whole stream is capped at 30 minutes.
 
 ### Errors
 
@@ -366,7 +375,8 @@ Keys are read only from the environment, and prompt text is never logged.
 - **Budgets can overshoot slightly.** The budget is checked before a call, so calls running at the same time can
   each pass the check and go over the cap by up to one call each.
 - **Stopped streams may be undercounted.** Providers report usage at the end of a stream. If the caller
-  disconnects early, the call is recorded as `ABORTED` with whatever usage was known, often zero.
+  disconnects early, or the provider fails part-way, the call is recorded as `ABORTED` with whatever usage was
+  known: the prompt tokens for Anthropic and Gemini, usually zero for OpenAI-compatible providers.
 - **`temperature` is ignored for Anthropic models.** Anthropic rejects it on its current API version, so the
   connector drops it without an error; recent Gemini models ignore it too.
 - **Failed calls are not counted.** A provider error or timeout records nothing, because the provider reports no
@@ -397,10 +407,10 @@ Keys are read only from the environment, and prompt text is never logged.
 - [x] Provider and model configuration with startup checks
 - [x] Usage table and `GET /api/v1/models` with daily and monthly budgets
 - [x] `POST /api/v1/chat` with OpenAI-compatible, Anthropic and Gemini adapters
-- [ ] `POST /api/v1/chat/stream` (Server-Sent Events)
+- [x] `POST /api/v1/chat/stream` (Server-Sent Events)
 - [ ] Optional caller API keys
 - [x] End-to-end check of `/chat` against a real local model (Ollama), including a live `429`
-- [ ] End-to-end check of `/chat/stream`
+- [x] End-to-end check of `/chat/stream` (a 93 s stream, keep-alives, and a mid-stream hang-up recorded as aborted)
 
 ## Tech stack
 

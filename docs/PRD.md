@@ -50,12 +50,12 @@ It is a template to fork and own, not a hosted product or a library.
 | F3 | Startup fails with a clear message when no database password is configured | Done |
 | F4 | A provider without a key makes its models `available: false`; it is not a startup error | Done |
 | F5 | `GET /api/v1/models` returns every model in config order with provider, provider model id, availability and daily/monthly budget windows (`limit`, `used`, `remaining`, `resetsAt`; `null` when no cap) | Done |
-| F6 | Every LLM call is recorded once in the `token_usage` ledger (unique request id) | Done for `/chat` (streams: step 5) |
+| F6 | Every LLM call is recorded once in the `token_usage` ledger (unique request id) | Done (streams record `ABORTED` with the usage so far when cut short) |
 | F7 | `POST /api/v1/chat`: model chosen from body `model`, else `?model=`, else `llm.default-model`; returns reply, finish reason and usage | Done |
 | F8 | Errors are RFC 9457 `ProblemDetail`: 400 validation, 404 unknown model, 409 no key, 429 budget spent (with `Retry-After`), 502 provider error, 504 provider timeout | Done |
 | F9 | `maxTokens` defaults to `llm.default-max-tokens` (4096) | Done |
 | F10 | Three adapters: OpenAI-compatible, Anthropic, Gemini | Done (only OpenAI-compatible checked live, against Ollama; Anthropic and Gemini against WireMock) |
-| F11 | `POST /api/v1/chat/stream`: SSE `delta` events, then `done` with usage, or `error`; aborted and usage-less streams are still recorded | Planned (step 5) |
+| F11 | `POST /api/v1/chat/stream`: SSE `delta` events, then `done` with usage, or `error`; aborted and usage-less streams are still recorded | Done |
 | F12 | Optional caller auth: if `CONNECTOR_API_KEYS` is set, every `/api/**` request needs a matching `X-API-Key` (constant-time compare), else `401` | Planned |
 
 ## Non-functional requirements
@@ -66,7 +66,7 @@ It is a template to fork and own, not a hosted product or a library.
 - **Performance:** virtual threads, so one blocking provider call per request is fine. The budget sum is served by
   an index-only scan.
 - **Portability:** no Docker required; only tested on PostgreSQL 18; the schema needs 11 or newer (`INCLUDE` indexes).
-- **Quality:** test-first; ≥ 80% coverage on new code (currently 97% instruction coverage).
+- **Quality:** test-first; ≥ 80% coverage on new code (currently 96% instruction coverage).
 
 ## Success measures
 
@@ -83,8 +83,8 @@ It is a template to fork and own, not a hosted product or a library.
 | 2 | Config binding, model catalog, startup checks | Done 2026-12-06 |
 | 3 | Usage ledger, budget windows, `GET /api/v1/models` | Done 2026-12-06 |
 | 4 | `POST /api/v1/chat`, three adapters, error mapping, 429 | Done 2026-12-08 |
-| 5 | `POST /api/v1/chat/stream` (SSE) | Next |
-| 6 | Optional `X-API-Key` filter, live checks, code review, final docs | Planned |
+| 5 | `POST /api/v1/chat/stream` (SSE) | Done 2026-12-08 |
+| 6 | Optional `X-API-Key` filter, live checks, code review, final docs | Next |
 
 ## Open questions
 
