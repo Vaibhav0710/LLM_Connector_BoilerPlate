@@ -27,7 +27,7 @@ dead code, TODO stubs and commented-out code; catching and ignoring exceptions.
 
 **Errors.** Specific exceptions (`UnknownModelException`, `InvalidLlmConfigException`); config errors fail at
 startup with a message that says what to fix. Request errors become RFC 9457 `ProblemDetail` in one handler
-(planned). Messages to callers never contain keys, prompts or raw provider bodies.
+(`web/ApiExceptionHandler`). Messages to callers never contain keys, prompts or raw provider bodies.
 
 **Logging.** SLF4J. Never log keys, passwords, prompt text or provider response bodies. Override `toString()` on
 any record that holds a secret.

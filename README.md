@@ -4,9 +4,9 @@ A starter service that connects your backend to LLM providers through one small,
 API keys, and every service you own can list the available models, see how many tokens each one has left, and send
 prompts. No service has to know each provider's API.
 
-> **Status: under construction.** `GET /api/v1/models` works, with token budgets tracked in PostgreSQL. The chat
-> endpoints are the agreed design and are being built test-first; they don't work yet. See the [Roadmap](#roadmap)
-> for what is done.
+> **Status: under construction.** `GET /api/v1/models` and `POST /api/v1/chat` work, with token budgets tracked and
+> enforced in PostgreSQL (checked end to end against a local Ollama model). Streaming (`/chat/stream`) and optional
+> caller keys are not built yet. See the [Roadmap](#roadmap).
 
 **Contents:** [Why](#why) · [How it works](#how-it-works) · [Getting started](#getting-started) ·
 [Getting API keys](#getting-api-keys) · [API](#api) · [Configuration](#configuration) ·
@@ -185,7 +185,7 @@ Real output of the shipped configuration, with only `.env`'s database settings f
 - **Windows are UTC.** A day runs 00:00–24:00 UTC and a month from the 1st, 00:00 UTC. In India (UTC+5:30) the
   daily budget therefore resets at **05:30 IST**, not at midnight.
 
-### `POST /api/v1/chat` (planned)
+### `POST /api/v1/chat`
 
 Sends messages to a model and returns the full reply.
 
@@ -218,6 +218,13 @@ curl -X POST http://127.0.0.1:8080/api/v1/chat \
   "usage": { "promptTokens": 31, "completionTokens": 118, "totalTokens": 149 }
 }
 ```
+
+- `finishReason` is `stop` (finished), `length` (hit `maxTokens`), `blocked` (the provider refused the prompt), or
+  the provider's own reason in lower case.
+- `usage` is `null` when the provider reported none; the call is then recorded as `USAGE_UNKNOWN` with 0 tokens.
+- `completionTokens` includes any hidden "thinking" tokens. A short answer from a reasoning model can cost several
+  hundred tokens (a one-sentence reply from `qwen3.5:4b` used 480).
+- `temperature` must be between 0 and 2. `messages` needs at least one `user` or `assistant` message.
 
 ### `POST /api/v1/chat/stream` (planned)
 
@@ -333,6 +340,9 @@ llm:
 - A mistake in the config stops the service at startup with a message naming the problem: a model pointing at a
   provider that doesn't exist, two models with the same `id`, a `default-model` that isn't in the list, a missing
   `base-url`, or an unknown `type`.
+- `max-tokens-param` (OpenAI-compatible providers only) names the JSON field that carries the reply-length cap:
+  `max_tokens` (default; Ollama, Groq, OpenRouter) or `max_completion_tokens`, which OpenAI's reasoning models need.
+  Ollama ignores `max_completion_tokens`, so don't set it there.
 - **Adding a provider** that speaks one of the three supported protocols (`openai-compatible`, `anthropic`,
   `gemini`) needs config only. A provider with a new protocol needs one adapter class.
 
@@ -357,8 +367,12 @@ Keys are read only from the environment, and prompt text is never logged.
   each pass the check and go over the cap by up to one call each.
 - **Stopped streams may be undercounted.** Providers report usage at the end of a stream. If the caller
   disconnects early, the call is recorded as `ABORTED` with whatever usage was known, often zero.
-- **Provider differences.** Anthropic no longer accepts `temperature` on its current API version, so it is not
-  sent there; recent Gemini models ignore it.
+- **`temperature` is ignored for Anthropic models.** Anthropic rejects it on its current API version, so the
+  connector drops it without an error; recent Gemini models ignore it too.
+- **Failed calls are not counted.** A provider error or timeout records nothing, because the provider reports no
+  usage for it, even though some providers may still bill part of it.
+- **Blocked prompts are counted.** When Gemini blocks a prompt, the reply has empty `content` and
+  `finishReason: "blocked"`, and the tokens Gemini reports are recorded.
 - **Not in v1:** fallback to another model when one fails or is over budget, cost tracking in money, and tool or
   function calling.
 
@@ -369,6 +383,9 @@ Keys are read only from the environment, and prompt text is never logged.
 | `No database password configured. Set DB_PASSWORD in .env ...` | `.env` is missing, has no `DB_PASSWORD`, or the app was not started from the project folder. See step 3. |
 | `password authentication failed for user "llm_connector"` | `DB_PASSWORD` doesn't match the password from step 2. Check it with the `psql` command in step 2. |
 | `Invalid llm configuration: ...` or `Failed to bind properties under 'llm'` | A mistake in the `llm:` section of `application.yml`; the message names the setting. See [Providers and models](#providers-and-models). |
+| Startup fails with `llm.models[0].id ... must not be blank` after setting something like `LLM_MODELS_0_DAILYTOKENBUDGET` | An environment variable or command-line value for one list item replaces the whole `llm.models` list, so the other fields are lost. Change budgets in `application.yml`, or supply the full list in an extra config file (`SPRING_CONFIG_ADDITIONAL_LOCATION`). |
+| `502` with `Provider '<name>' answered HTTP 401` or `403` | The provider rejected the key. Check the key in `.env` and that it is still active. |
+| `504` from `/chat` | The provider took longer than `llm.http.read-timeout` (120 s). Local models on a slow machine may need more: set `LLM_HTTP_READTIMEOUT=300s`. |
 | `database "llm_connector" does not exist` | Run the SQL in step 2. |
 | `Connection refused` on port 5432 | PostgreSQL isn't running, or runs on another host or port. Check `DB_HOST` / `DB_PORT`. On Windows, start the `postgresql-x64-<version>` service. |
 | `Port 8080 was already in use` | Another program uses the port. Set `SERVER_PORT` in `.env`. |
@@ -379,10 +396,11 @@ Keys are read only from the environment, and prompt text is never logged.
 - [x] Project skeleton (Java 21, Spring Boot 4.2), local PostgreSQL setup, health check
 - [x] Provider and model configuration with startup checks
 - [x] Usage table and `GET /api/v1/models` with daily and monthly budgets
-- [ ] `POST /api/v1/chat` with OpenAI-compatible, Anthropic and Gemini adapters
+- [x] `POST /api/v1/chat` with OpenAI-compatible, Anthropic and Gemini adapters
 - [ ] `POST /api/v1/chat/stream` (Server-Sent Events)
 - [ ] Optional caller API keys
-- [ ] End-to-end check against a real local model (Ollama)
+- [x] End-to-end check of `/chat` against a real local model (Ollama), including a live `429`
+- [ ] End-to-end check of `/chat/stream`
 
 ## Tech stack
 

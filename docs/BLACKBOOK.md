@@ -26,7 +26,7 @@ steps, each verified by tests and a real run before it is committed in small com
 **System design.** See [ARCHITECTURE.md](ARCHITECTURE.md) and [DATABASE.md](DATABASE.md).
 
 **Modules.** `config` (binding and startup checks), `model` (catalog and resolution), `provider` (types and
-settings; adapters planned), `usage` (ledger and budgets), `api` (controllers).
+settings, three adapters, registry), `chat` (the chat endpoint), `web` (error handling), `usage` (ledger and budgets), `api` (controllers).
 
 **Implementation highlights.**
 - Configuration is the model registry and is validated at startup, so a typo fails fast instead of at the first call.
@@ -34,7 +34,9 @@ settings; adapters planned), `usage` (ledger and budgets), `api` (controllers).
 - The budget sum is served by an index-only scan (`(model_id, created_at) INCLUDE (total_tokens)`).
 - A single injected `Clock` lets tests freeze time at 2026-12-31 22:30 UTC to cover day, month and year rollover.
 
-**Results (2026-12-06).** 45 tests pass (`./mvnw verify`), 98% instruction coverage. Real run on the local
+**Results (2026-12-08).** 93 tests pass (`./mvnw verify`), 97% instruction coverage. `POST /api/v1/chat` returned
+a real reply from local Ollama (`qwen3.5:4b`, 508 tokens, one ledger row), and a 50-token cap returned a live 429
+with the right `Retry-After`. Anthropic and Gemini are tested only against WireMock. Earlier (2026-12-06), a real run on the local
 `llm_connector` database: Flyway created `connector.token_usage`, and `GET /api/v1/models` returned all 4 models with
 correct budgets (only `local-qwen` available, since no keys were set).
 
@@ -47,6 +49,26 @@ estimates per model, a configurable budget time zone, and a reservation scheme f
 4.2 reference, PostgreSQL 18 docs, RFC 9457 (Problem Details).
 
 ## Part 2: Log (newest first)
+
+### 2026-12-08: Step 4 done (`POST /api/v1/chat`)
+- **Built:** three adapters, `ProviderRegistry`, `ChatService`, `ChatController`, `ApiExceptionHandler`,
+  `BudgetService.checkAvailable`. The planned `UsageRecorder` class was not needed: `ChatService` writes the row.
+- **Incident:** every WireMock call failed with `RST_STREAM`. **Cause:** the JDK `HttpClient` tries an h2c upgrade on
+  plain `http://`, and some servers reset it. **Fix:** pin the provider client to HTTP/1.1. Real self-hosted
+  OpenAI-compatible servers could do the same.
+- **Incident:** the first adapter test in a fresh JVM timed out at 500 ms (warm-up). **Fix:** 5 s read timeout in
+  normal adapter tests; only timeout tests use a short one.
+- **Review findings fixed:** (1) OpenAI reasoning models reject `max_tokens`; a live test showed Ollama *ignores*
+  `max_completion_tokens` (661 tokens against a cap of 20), so a global switch would have removed Ollama's cap.
+  Added per-provider `max-tokens-param` (default `max_tokens`). (2) A ledger write failure after a paid reply gave
+  a 500 and lost the reply; now it is logged and the reply returned. (3) Gemini-blocked prompts were billed but never
+  counted; now they return `finishReason: "blocked"` and are recorded. (4) Controller tests now empty the ledger
+  first. A reported 502-instead-of-504 on a stalled body did not reproduce; a test now guards it.
+- **Lesson:** an env var such as `LLM_MODELS_0_DAILYTOKENBUDGET` replaces the whole `llm.models` list, not one
+  field. Startup validation caught it; documented in the README.
+- **Decision:** failed provider calls are not recorded (no usage is reported for them); documented as a limit.
+- **Verified live:** Ollama reply and ledger row, 404, 409, 400, and a 429 with `Retry-After` 18486 s (time to UTC
+  midnight). Not verified live: Anthropic and Gemini (no keys).
 
 ### 2026-12-06: Step 3 done and pushed (ledger + `/models`)
 - **Decision:** `token_usage` uses a bigint identity key, a unique `request_id` (a call can never be counted twice),

@@ -1,11 +1,11 @@
 # Testing
 
-Last updated 2026-12-06.
+Last updated 2026-12-08.
 
 ## Stack
 
 JUnit 5, AssertJ, Mockito, Spring Boot test support (`MockMvcTester`, `ApplicationContextRunner`, `@JdbcTest`),
-JaCoCo. WireMock 3.13.2 (`wiremock-standalone`) is in the build for the provider adapters (step 4).
+JaCoCo. WireMock 3.13.2 (`wiremock-standalone`) stands in for the providers.
 
 ## Running
 
@@ -27,20 +27,27 @@ Tests mirror the main packages under `src/test/java/dev/vaibhavjain/llmconnector
 | `LlmConnectorApplicationTests` | Full context | 2 | App starts; shipped models and default |
 | `provider.ProviderSettingsTest` | Unit | 6 | Availability with and without keys; key hidden in `toString` |
 | `model.ModelCatalogTest` | Unit | 10 | Resolve order (body, query, default), unknown id, unavailable model, config order, startup checks |
-| `config.LlmConfigurationTest` | `ApplicationContextRunner` | 7 | Binding, defaults, validation failures |
+| `config.LlmConfigurationTest` | `ApplicationContextRunner` | 9 | Binding, defaults (incl. `max-tokens-param`), validation failures |
 | `config.LlmPropertiesTest` | Unit | 1 | Provider `toString` has no key |
 | `config.DatabasePasswordCheckTest` | Unit (`MockEnvironment`) | 4 | Missing, blank and present password |
-| `usage.BudgetServiceTest` | Unit (Mockito, fixed `Clock`) | 5 | Day/month windows, rollover at 2026-12-31 22:30 UTC, no caps, remaining ≥ 0 |
+| `usage.BudgetServiceTest` | Unit (Mockito, fixed `Clock`) | 9 | Day/month windows, rollover at 2026-12-31 22:30 UTC, no caps, remaining ≥ 0, `checkAvailable` refusals and `Retry-After` |
 | `usage.UsageRepositoryTest` | `@JdbcTest` on the test DB | 4 | Insert, sum since, exclusions, duplicate `request_id` rejected |
+| `provider.OpenAiCompatibleAdapterTest` | WireMock | 10 | Request body and Bearer key, `max_completion_tokens` option, usage, missing usage, error without body, no choices, timeout (incl. body stall), unreachable |
+| `provider.AnthropicAdapterTest` | WireMock | 5 | Headers, top-level `system`, never `temperature`, text blocks, stop reasons, errors |
+| `provider.GeminiAdapterTest` | WireMock | 7 | Key in header not URL, roles, `systemInstruction`, thinking tokens counted, blocked prompts, errors |
+| `provider.ProviderRegistryTest` | Unit | 3 | Lookup; startup failure on a missing or duplicate adapter |
+| `chat.ChatServiceTest` | Unit (Mockito) | 7 | Default `maxTokens`, 409/429 before any provider call, nothing recorded on failure, `USAGE_UNKNOWN`, reply kept when the ledger write fails |
+| `chat.ChatControllerTest` | `@SpringBootTest` + MockMvc + WireMock on the test DB | 10 | Every status (200, 400 ×3, 404, 409, 429 with `Retry-After`, 502, 504) and the ledger row |
 | `api.ModelsControllerTest` | `@SpringBootTest` + MockMvc on the test DB | 6 | `/api/v1/models` shape, order, budgets, keys never exposed |
 
-Status 2026-12-06: **45 tests, all passing; 98% instruction coverage.**
+Status 2026-12-08: **93 tests, all passing; 97% instruction coverage.**
 
 ## Test environment and data
 
 - Profile `test` (`src/test/resources/application-test.yml`) points at `llm_connector_test`. Every Spring test that
   touches the DB needs `@ActiveProfiles("test")`.
-- DB tests roll back: `@JdbcTest` is transactional by default, and `ModelsControllerTest` is `@Transactional`.
+- DB tests roll back: `@JdbcTest` is transactional by default, and the controller tests are `@Transactional` and
+  empty `token_usage` first (inside the same transaction).
 - Time is fixed through the `Clock` bean: unit tests pass `Clock.fixed(...)`; Spring tests override it with a
   `@Primary` bean in a `@TestConfiguration`.
 - Spring tests pin provider keys with `@SpringBootTest(properties = ...)` so a developer's real `.env` cannot change
@@ -48,10 +55,12 @@ Status 2026-12-06: **45 tests, all passing; 98% instruction coverage.**
 
 ## Faking external services
 
-- Provider adapters (step 4) are tested against WireMock, with response bodies shaped exactly as in each provider's
+- Provider adapters are tested against WireMock, with response bodies shaped exactly as in each provider's
   official docs. Never invent fields.
 - Only local Ollama can be tested live without a paid or personal key. Reports must say which adapters were tested
-  only against WireMock.
+  only against WireMock. As of 2026-12-08: OpenAI-compatible checked live against Ollama; Anthropic and Gemini only
+  against WireMock (no keys).
+- Adapter tests use a 5 s read timeout so a cold first call never fails; only timeout tests use a short one.
 
 ## Always test
 
@@ -70,5 +79,6 @@ Status 2026-12-06: **45 tests, all passing; 98% instruction coverage.**
 ## Manual checks
 
 After a change that affects runtime behaviour, run the app (`./mvnw spring-boot:run`) and call the real endpoint,
-e.g. `curl http://127.0.0.1:8080/api/v1/models`. Planned end-to-end checks for `/chat`: a real Ollama call writes one
-ledger row; a 50-token daily cap returns 429 on the second call; unknown model 404; provider without key 409.
+e.g. `curl http://127.0.0.1:8080/api/v1/models`. Done for `/chat` on 2026-12-08: a real Ollama call wrote one
+ledger row; a 50-token daily cap (set through an extra config file, see the README troubleshooting) returned 429 with
+the right `Retry-After`; unknown model 404; provider without key 409; empty messages 400.

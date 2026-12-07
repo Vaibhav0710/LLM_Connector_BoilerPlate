@@ -1,6 +1,6 @@
 # Security
 
-Last updated 2026-12-06. Parts marked **planned** are agreed but not built yet.
+Last updated 2026-12-08. Parts marked **planned** are agreed but not built yet.
 
 ## Secrets
 
@@ -31,7 +31,7 @@ Last updated 2026-12-06. Parts marked **planned** are agreed but not built yet.
 
 ## Sensitive data
 
-- **Prompts and replies** (planned `/chat`) pass through memory only. They are not stored and must never be logged.
+- **Prompts and replies** pass through memory only. They are not stored and must never be logged.
 - The ledger stores only model id, token counts, status and time. No prompt text, no caller identity.
 
 ## Third parties
@@ -43,10 +43,10 @@ retention policies apply; check them before sending sensitive data. Ollama runs 
 
 | Threat | Mitigation |
 |---|---|
-| Key leaked through logs or responses | Keys only from env vars; `toString()` overrides; response tests; provider error bodies not passed on (planned) |
+| Key leaked through logs or responses | Keys only from env vars; `toString()` overrides; response tests; provider error bodies are never copied into messages, causes, logs or responses (tested) |
 | Key in URLs (proxy and server logs) | Gemini key goes in the `x-goog-api-key` header, never `?key=` |
 | Anyone on the network spending budgets | `127.0.0.1` bind by default; optional `X-API-Key` (planned); README warning |
-| Runaway spend | Per-model daily/monthly token caps return `429` (enforcement planned with `/chat`). Parallel calls can overshoot by about one call each |
+| Runaway spend | Per-model daily/monthly token caps return `429` before the provider is called (tested live). Parallel calls can overshoot by about one call each |
 | SQL injection | Fixed SQL with named parameters only (`JdbcClient`) |
 | Timing attack on caller keys | Constant-time comparison (planned) |
 | Bad config reaching production | Startup validation fails fast on broken references and missing DB password |

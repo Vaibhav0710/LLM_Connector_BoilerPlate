@@ -1,17 +1,17 @@
 # Architecture
 
-Last updated 2026-12-06. Parts marked **planned** are agreed design that is not built yet.
+Last updated 2026-12-08. Parts marked **planned** are agreed design that is not built yet.
 
 ## Overview
 
 ```
                       ┌──────────────────────── LLM Connector (Spring Boot, 127.0.0.1:8080) ────────────────────────┐
 your service ──HTTP──►│ api/ModelsController ──► model/ModelCatalog ──► usage/BudgetService ──► usage/UsageRepository │──► PostgreSQL
-                      │ chat/ChatController* ──► chat/ChatService* ──► provider/ProviderRegistry* ──► adapters*        │      (token_usage)
+                      │ chat/ChatController ──► chat/ChatService ──► provider/ProviderRegistry ──► three adapters       │      (token_usage)
                       └──────────────────────────────────────────────────────────────────────────────┬───────────────┘
                                                                                                      ▼
                                                                     Ollama / Groq / OpenAI-compatible, Anthropic, Gemini
-* planned
+/chat/stream and the X-API-Key filter are planned.
 ```
 
 ## Components
@@ -31,10 +31,14 @@ your service ──HTTP──►│ api/ModelsController ──► model/ModelCa
 | | `BudgetService` | Daily and monthly windows per model: limit, used, remaining (never below 0), reset time |
 | | `TokenUsage`, `UsageStatus`, `BudgetWindow`, `ModelBudget` | Records for a ledger row and the budget view |
 | `api` | `ModelsController`, `ModelResponse` | `GET /api/v1/models` |
-| `chat` (planned) | `ChatController`, `ChatService` | `POST /api/v1/chat` and `/chat/stream` |
-| `provider` (planned) | `ProviderAdapter`, `OpenAiCompatibleAdapter`, `AnthropicAdapter`, `GeminiAdapter`, `ProviderRegistry` | One adapter per protocol over `RestClient`; registry picks by `ProviderType` |
-| `usage` (planned) | `UsageRecorder`, `BudgetService.checkAvailable` | Write one row per call; refuse with 429 when a cap is spent |
-| `web` (planned) | `GlobalExceptionHandler`, API-key filter | `ProblemDetail` mapping; optional `X-API-Key` check |
+| `config` | `ProviderHttpConfiguration` | The one `RestClient` all adapters share: JDK HTTP client pinned to HTTP/1.1 (plain-http h2c upgrades get reset by some servers), timeouts from `llm.http` |
+| `chat` | `ChatController`, `ChatService`, `ChatRequest`, `ChatResponse` | `POST /api/v1/chat`: resolve, check key and budget, call the adapter, record usage. A failed ledger write is logged and the reply still returned. `/chat/stream` is planned |
+| `provider` | `ProviderAdapter`, `OpenAiCompatibleAdapter`, `AnthropicAdapter`, `GeminiAdapter`, `ProviderRegistry` | One adapter per protocol; the registry picks by `ProviderType` and fails at startup unless each type has exactly one adapter |
+| | `ProviderCalls`, `FinishReasons`, `Conversations` | Shared helpers: map HTTP failures to `ProviderException` (502) / `ProviderTimeoutException` (504) without provider bodies; normalise finish reasons; split system text from the conversation |
+| | `ChatMessage`, `ChatRole`, `ChatCommand`, `ChatResult`, `TokenCounts`, `MaxTokensParam` | Protocol-neutral request and result types; `MaxTokensParam` picks `max_tokens` or `max_completion_tokens` per OpenAI-compatible provider |
+| `usage` | `BudgetService.checkAvailable`, `BudgetExceededException` | Refuse with 429 when a cap is spent (monthly checked first, so `Retry-After` is the later reset) |
+| `web` | `ApiExceptionHandler` | RFC 9457 `ProblemDetail` for every error; validation errors list `field: message` lines |
+| `web` (planned) | API-key filter | Optional `X-API-Key` check |
 
 ## Data flow
 
@@ -43,10 +47,11 @@ your service ──HTTP──►│ api/ModelsController ──► model/ModelCa
 current UTC day or month and returns `{limit, used, remaining, resetsAt}`. A missing cap is `null` and costs no query.
 Four models with both caps set cost at most 8 small index-only queries.
 
-**`POST /api/v1/chat` (planned).** `ChatController` validates the body → `ChatService` → `ModelCatalog.resolve`
+**`POST /api/v1/chat` (built).** `ChatController` validates the body (400) → `ChatService` → `ModelCatalog.resolve`
 (404) → provider has no key (409) → `BudgetService.checkAvailable` (429 + `Retry-After` = seconds to `resetsAt`) →
-`ProviderRegistry` → adapter calls the provider (502 on error, 504 on timeout) → `UsageRecorder` writes one
-`token_usage` row with the provider's own counts → reply. `/chat/stream` is the same up to the adapter, then relays
+`ProviderRegistry` → adapter calls the provider (502 on error, 504 on timeout) → `ChatService` writes one
+`token_usage` row with the provider's own counts (`USAGE_UNKNOWN` with 0 tokens if it sent none) → reply. A failed
+provider call records nothing. **`/chat/stream` (planned)** is the same up to the adapter, then relays
 SSE `delta` events and writes the row when the stream ends (`ABORTED` if the client hangs up, `USAGE_UNKNOWN` if the
 provider sent no usage).
 
@@ -57,7 +62,7 @@ provider sent no usage).
 | Language | Java 21 |
 | Framework | Spring Boot 4.2.0 (`spring-boot-starter-webmvc`, `-jdbc`, `-flyway`, `-validation`, `-actuator`), Jackson 3, virtual threads |
 | Database | PostgreSQL 18 (local service), Flyway migrations, `JdbcClient` (no JPA) |
-| HTTP to providers | Spring `RestClient` (planned) |
+| HTTP to providers | Spring `RestClient` on the JDK `HttpClient` (`spring-boot-starter-restclient`), HTTP/1.1 |
 | Build | Maven wrapper; JaCoCo 0.8.13 |
 | Tests | JUnit 5, AssertJ, Mockito, `MockMvcTester`, `ApplicationContextRunner`, WireMock 3.13.2 (for adapters) |
 
@@ -69,7 +74,9 @@ src/main/java/dev/vaibhavjain/llmconnector/
   api/        HTTP controllers and response records
   config/     configuration properties, startup checks, Clock
   model/      model catalog and model resolution
-  provider/   provider types and settings (adapters planned here)
+  chat/       POST /api/v1/chat
+  provider/   provider settings, the three adapters, registry
+  web/        error handling
   usage/      token ledger and budgets
 src/main/resources/
   application.yml                 app, datasource, llm.* config
@@ -109,6 +116,8 @@ More detail and dates in [BLACKBOOK.md](BLACKBOOK.md).
 
 - The budget check runs before the call, so concurrent calls can overshoot a cap by up to one call each.
 - Budgets count tokens, not money; prices differ per model.
+- Failed provider calls are not recorded, though a provider may bill part of one.
+- `temperature` is dropped for Anthropic (rejected on API version 2026-10-21) and ignored by recent Gemini models.
 - Aborted streams are recorded with the usage known so far (often 0); streams without usage as `USAGE_UNKNOWN`.
 - Budget windows are UTC; in India the daily reset is 05:30 IST.
 - The ledger only counts calls made through this connector, not other use of the same key.

@@ -1,6 +1,6 @@
 # Design system
 
-Last updated 2026-12-06.
+Last updated 2026-12-08.
 
 There is no UI. This service's "design" is its HTTP API, so this file defines the output formats every endpoint
 must follow. No UI is planned.
@@ -34,13 +34,16 @@ must follow. No UI is planned.
 
 `available` is false when the provider needs a key and has none. `remaining` is never below 0.
 
-## `POST /api/v1/chat` (planned)
+## `POST /api/v1/chat` (built)
 
 Request: `{ "model"?: string, "messages": [{ "role": "system" | "user" | "assistant", "content": string }],
 "maxTokens"?: int, "temperature"?: number }`. The model may also come from `?model=`.
 
 Response: `{ "requestId": uuid, "model": string, "content": string, "finishReason": string,
-"usage": { "promptTokens": int, "completionTokens": int, "totalTokens": int } }`.
+"usage": { "promptTokens": int, "completionTokens": int, "totalTokens": int } | null }`.
+
+`finishReason` is `stop`, `length`, `blocked` (provider refused the prompt) or the provider's own value in lower
+case. `usage` is `null` when the provider reported none. `completionTokens` includes hidden thinking tokens.
 
 ## `POST /api/v1/chat/stream` (planned)
 
@@ -66,5 +69,8 @@ RFC 9457 `application/problem+json`:
 | 429 | Daily or monthly budget used up; `Retry-After` header in seconds until reset |
 | 502 | Provider returned an error or could not be reached (its body is not passed on) |
 | 504 | Provider timed out |
+
+A 400 from body validation adds `"errors": ["field: message", ...]`. A 429 adds `"window": "daily" | "monthly"`
+and `"resetsAt"`. `type` is omitted (it defaults to `about:blank`).
 
 `detail` is written for the caller and never includes keys, prompts or provider response bodies.
