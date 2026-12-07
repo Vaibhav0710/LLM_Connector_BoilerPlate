@@ -1,0 +1,114 @@
+# Architecture
+
+Last updated 2026-12-06. Parts marked **planned** are agreed design that is not built yet.
+
+## Overview
+
+```
+                      ┌──────────────────────── LLM Connector (Spring Boot, 127.0.0.1:8080) ────────────────────────┐
+your service ──HTTP──►│ api/ModelsController ──► model/ModelCatalog ──► usage/BudgetService ──► usage/UsageRepository │──► PostgreSQL
+                      │ chat/ChatController* ──► chat/ChatService* ──► provider/ProviderRegistry* ──► adapters*        │      (token_usage)
+                      └──────────────────────────────────────────────────────────────────────────────┬───────────────┘
+                                                                                                     ▼
+                                                                    Ollama / Groq / OpenAI-compatible, Anthropic, Gemini
+* planned
+```
+
+## Components
+
+| Package | Class | Owns |
+|---|---|---|
+| `config` | `LlmProperties` | Binds and validates `llm.*` (providers, models, defaults, HTTP timeouts). `Provider.toString()` hides the key |
+| | `LlmConfiguration` | Enables `LlmProperties` |
+| | `DatabasePasswordCheck` | `EnvironmentPostProcessor` (registered in `META-INF/spring.factories`): stops startup with a clear message when `spring.datasource.password` is empty |
+| | `ClockConfiguration` | The app's single `Clock` (UTC), so tests can freeze time |
+| `provider` | `ProviderType` | The three wire protocols: `OPENAI_COMPATIBLE`, `ANTHROPIC`, `GEMINI` |
+| | `ProviderSettings` | One provider at runtime: name, type, base URL, key, whether a key is required; `isAvailable()` |
+| `model` | `ModelCatalog` | All models in config order; startup checks; `resolve(body, query)` → body, else query, else default |
+| | `ModelDefinition` | One model: id, provider, provider model id, optional daily/monthly budget |
+| | `UnknownModelException`, `InvalidLlmConfigException` | Unknown id at request time (→ 404); broken config at startup |
+| `usage` | `UsageRepository` | `token_usage` reads/writes over `JdbcClient` (insert, sum since an instant) |
+| | `BudgetService` | Daily and monthly windows per model: limit, used, remaining (never below 0), reset time |
+| | `TokenUsage`, `UsageStatus`, `BudgetWindow`, `ModelBudget` | Records for a ledger row and the budget view |
+| `api` | `ModelsController`, `ModelResponse` | `GET /api/v1/models` |
+| `chat` (planned) | `ChatController`, `ChatService` | `POST /api/v1/chat` and `/chat/stream` |
+| `provider` (planned) | `ProviderAdapter`, `OpenAiCompatibleAdapter`, `AnthropicAdapter`, `GeminiAdapter`, `ProviderRegistry` | One adapter per protocol over `RestClient`; registry picks by `ProviderType` |
+| `usage` (planned) | `UsageRecorder`, `BudgetService.checkAvailable` | Write one row per call; refuse with 429 when a cap is spent |
+| `web` (planned) | `GlobalExceptionHandler`, API-key filter | `ProblemDetail` mapping; optional `X-API-Key` check |
+
+## Data flow
+
+**`GET /api/v1/models` (built).** `ModelsController` takes `ModelCatalog.all()` and, for each model, asks
+`BudgetService.budgetOf(model)`. For each cap that is set, the service sums `total_tokens` since the start of the
+current UTC day or month and returns `{limit, used, remaining, resetsAt}`. A missing cap is `null` and costs no query.
+Four models with both caps set cost at most 8 small index-only queries.
+
+**`POST /api/v1/chat` (planned).** `ChatController` validates the body → `ChatService` → `ModelCatalog.resolve`
+(404) → provider has no key (409) → `BudgetService.checkAvailable` (429 + `Retry-After` = seconds to `resetsAt`) →
+`ProviderRegistry` → adapter calls the provider (502 on error, 504 on timeout) → `UsageRecorder` writes one
+`token_usage` row with the provider's own counts → reply. `/chat/stream` is the same up to the adapter, then relays
+SSE `delta` events and writes the row when the stream ends (`ABORTED` if the client hangs up, `USAGE_UNKNOWN` if the
+provider sent no usage).
+
+## Tech stack
+
+| Part | Choice |
+|---|---|
+| Language | Java 21 |
+| Framework | Spring Boot 4.2.0 (`spring-boot-starter-webmvc`, `-jdbc`, `-flyway`, `-validation`, `-actuator`), Jackson 3, virtual threads |
+| Database | PostgreSQL 18 (local service), Flyway migrations, `JdbcClient` (no JPA) |
+| HTTP to providers | Spring `RestClient` (planned) |
+| Build | Maven wrapper; JaCoCo 0.8.13 |
+| Tests | JUnit 5, AssertJ, Mockito, `MockMvcTester`, `ApplicationContextRunner`, WireMock 3.13.2 (for adapters) |
+
+## Folder structure
+
+```
+src/main/java/dev/vaibhavjain/llmconnector/
+  LlmConnectorApplication.java
+  api/        HTTP controllers and response records
+  config/     configuration properties, startup checks, Clock
+  model/      model catalog and model resolution
+  provider/   provider types and settings (adapters planned here)
+  usage/      token ledger and budgets
+src/main/resources/
+  application.yml                 app, datasource, llm.* config
+  db/migration/V1__create_token_usage.sql
+  META-INF/spring.factories       registers DatabasePasswordCheck
+src/test/...                      same packages; application-test.yml points at llm_connector_test
+docs/                             these documents
+```
+
+## External services
+
+| Service | Protocol | Key env var | Notes |
+|---|---|---|---|
+| Ollama (local) | OpenAI-compatible | none | Default model `local-qwen` → `qwen3.5:4b` |
+| Groq | OpenAI-compatible | `GROQ_API_KEY` | `openai/gpt-oss-20b` |
+| Google Gemini | Gemini | `GEMINI_API_KEY` | `gemini-3.5-flash`; key in `x-goog-api-key` header, never `?key=` |
+| Anthropic | Anthropic | `ANTHROPIC_API_KEY` | `claude-opus-5-5`; `anthropic-version: 2026-10-21`; must not send `temperature`/`top_p`/`top_k` |
+
+## Key decisions
+
+| Decision | Why | Rejected |
+|---|---|---|
+| Java 21 + Spring Boot | Mature HTTP/validation/DB stack; fits the owner's Java backend profile | Flask, FastAPI |
+| Own token ledger in Postgres | Most providers have no "tokens left" API | Reading provider balances |
+| Hand-rolled adapters over `RestClient` | Three small protocols; full control of errors, usage and streaming; no heavy dependency | Spring AI, provider SDKs |
+| Config is the model registry | Adding a provider is YAML + env var | Models in a DB table |
+| Budgets in config, usage in DB | Budgets are policy and change with deploys; usage is data | Budgets in DB |
+| UTC budget windows | One unambiguous reset time for everyone | Server-local time |
+| `JdbcClient`, no JPA | One append-only table and one sum query | Spring Data JPA |
+| Separate `/chat/stream` endpoint | Different content type and error model from JSON `/chat` | A `stream` flag on `/chat` |
+| No Docker | Owner's choice; local PostgreSQL for app and tests | Docker Compose, Testcontainers |
+| Optional `X-API-Key`, off by default | Every team has its own auth; still a safe default via `127.0.0.1` bind | Built-in user auth |
+
+More detail and dates in [BLACKBOOK.md](BLACKBOOK.md).
+
+## Known limits
+
+- The budget check runs before the call, so concurrent calls can overshoot a cap by up to one call each.
+- Budgets count tokens, not money; prices differ per model.
+- Aborted streams are recorded with the usage known so far (often 0); streams without usage as `USAGE_UNKNOWN`.
+- Budget windows are UTC; in India the daily reset is 05:30 IST.
+- The ledger only counts calls made through this connector, not other use of the same key.
