@@ -13,6 +13,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import java.util.List;
+import java.util.ArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -38,7 +39,7 @@ class AnthropicAdapterTest {
             }
             """;
 
-    private final AnthropicAdapter adapter = new AnthropicAdapter(TestRestClients.standard());
+    private final AnthropicAdapter adapter = new AnthropicAdapter(TestRestClients.standard(), TestRestClients.streams());
 
     private ChatCommand command(List<ChatMessage> messages, Double temperature) {
         ProviderSettings provider = new ProviderSettings(
@@ -117,5 +118,67 @@ class AnthropicAdapterTest {
                 .isInstanceOf(ProviderException.class)
                 .hasMessageContaining("400")
                 .hasMessageNotContaining("temperature");
+    }
+
+    /** Event sequence from the Anthropic streaming reference. */
+    private static final String STREAM = """
+            event: message_start
+            data: {"type":"message_start","message":{"id":"msg_1","type":"message","role":"assistant","content":[],"model":"claude-opus-5-5","stop_reason":null,"stop_sequence":null,"usage":{"input_tokens":25,"output_tokens":1}}}
+
+            event: content_block_start
+            data: {"type":"content_block_start","index":0,"content_block":{"type":"text","text":""}}
+
+            event: ping
+            data: {"type": "ping"}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"Hello"}}
+
+            event: content_block_delta
+            data: {"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"!"}}
+
+            event: content_block_stop
+            data: {"type":"content_block_stop","index":0}
+
+            event: message_delta
+            data: {"type":"message_delta","delta":{"stop_reason":"end_turn","stop_sequence":null},"usage":{"output_tokens":15}}
+
+            event: message_stop
+            data: {"type":"message_stop"}
+
+            """;
+
+    @Test
+    void streamsTextDeltasWithInputTokensFromTheStartAndOutputTokensFromTheEnd() {
+        wm.stubFor(post("/v1/messages").willReturn(aResponse()
+                .withHeader("Content-Type", "text/event-stream").withBody(STREAM)));
+        List<String> pieces = new ArrayList<>();
+        StreamProgress progress = new StreamProgress(pieces::add);
+
+        adapter.stream(command(List.of(new ChatMessage(ChatRole.USER, "Hi")), 0.5), progress);
+
+        assertThat(pieces).containsExactly("Hello", "!");
+        assertThat(progress.toResult()).isEqualTo(new ChatResult("Hello!", "stop", new TokenCounts(25, 15)));
+        wm.verify(postRequestedFor(urlEqualTo("/v1/messages"))
+                .withHeader("x-api-key", equalTo("sk-ant-test"))
+                .withRequestBody(equalToJson("""
+                        { "model": "claude-opus-5-5", "max_tokens": 300,
+                          "messages": [{ "role": "user", "content": "Hi" }], "stream": true }
+                        """)));
+    }
+
+    @Test
+    void errorEventMidStreamBecomesProviderExceptionAfterKeepingTheUsageSoFar() {
+        String broken = STREAM.substring(0, STREAM.indexOf("event: content_block_stop"))
+                + "event: error\ndata: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"Overloaded\"}}\n\n";
+        wm.stubFor(post("/v1/messages").willReturn(aResponse()
+                .withHeader("Content-Type", "text/event-stream").withBody(broken)));
+        StreamProgress progress = new StreamProgress(text -> { });
+
+        assertThatThrownBy(() -> adapter.stream(command(List.of(new ChatMessage(ChatRole.USER, "Hi")), null), progress))
+                .isInstanceOf(ProviderException.class)
+                .hasMessageContaining("overloaded_error");
+        assertThat(progress.started()).isTrue();
+        assertThat(progress.usage()).isEqualTo(new TokenCounts(25, 1));
     }
 }

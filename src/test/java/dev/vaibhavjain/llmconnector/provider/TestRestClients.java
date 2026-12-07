@@ -19,6 +19,12 @@ final class TestRestClients {
         return withReadTimeout(DEFAULT_READ_TIMEOUT);
     }
 
+    /** The production stream reader with a roomy idle timeout. */
+    static ProviderStreams streams() {
+        return new ProviderStreams(ProviderHttpConfiguration.streamingRestClient(
+                RestClient.builder(), new LlmProperties.Http(CONNECT_TIMEOUT, DEFAULT_READ_TIMEOUT)), DEFAULT_READ_TIMEOUT);
+    }
+
     static RestClient withReadTimeout(Duration readTimeout) {
         return ProviderHttpConfiguration.restClient(
                 RestClient.builder(), new LlmProperties.Http(CONNECT_TIMEOUT, readTimeout));

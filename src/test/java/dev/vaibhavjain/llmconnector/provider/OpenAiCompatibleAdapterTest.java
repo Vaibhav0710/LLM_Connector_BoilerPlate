@@ -15,6 +15,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import java.time.Duration;
 import java.util.List;
+import java.util.ArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -40,7 +41,7 @@ class OpenAiCompatibleAdapterTest {
             }
             """;
 
-    private final OpenAiCompatibleAdapter adapter = new OpenAiCompatibleAdapter(TestRestClients.standard());
+    private final OpenAiCompatibleAdapter adapter = new OpenAiCompatibleAdapter(TestRestClients.standard(), TestRestClients.streams());
 
     private ChatCommand command(String apiKey, Double temperature) {
         ProviderSettings provider = new ProviderSettings(
@@ -145,7 +146,7 @@ class OpenAiCompatibleAdapterTest {
     void slowProviderBecomesProviderTimeoutException() {
         wm.stubFor(post("/openai/v1/chat/completions").willReturn(okJson(COMPLETION).withFixedDelay(2_000)));
         OpenAiCompatibleAdapter impatient = new OpenAiCompatibleAdapter(
-                TestRestClients.withReadTimeout(Duration.ofMillis(300)));
+                TestRestClients.withReadTimeout(Duration.ofMillis(300)), TestRestClients.streams());
 
         assertThatThrownBy(() -> impatient.chat(command(null, null))).isInstanceOf(ProviderTimeoutException.class);
     }
@@ -154,7 +155,7 @@ class OpenAiCompatibleAdapterTest {
     void providerThatStallsWhileSendingTheBodyBecomesProviderTimeoutException() {
         wm.stubFor(post("/openai/v1/chat/completions").willReturn(okJson(COMPLETION).withChunkedDribbleDelay(5, 3_000)));
         OpenAiCompatibleAdapter impatient = new OpenAiCompatibleAdapter(
-                TestRestClients.withReadTimeout(Duration.ofMillis(300)));
+                TestRestClients.withReadTimeout(Duration.ofMillis(300)), TestRestClients.streams());
 
         assertThatThrownBy(() -> impatient.chat(command(null, null))).isInstanceOf(ProviderTimeoutException.class);
     }
@@ -168,5 +169,59 @@ class OpenAiCompatibleAdapterTest {
                 List.of(new ChatMessage(ChatRole.USER, "Hi")), 16, null)))
                 .isInstanceOf(ProviderException.class)
                 .hasMessageContaining("ollama");
+    }
+
+    /** Chunk shape from the OpenAI streaming reference: usage arrives in a last chunk with empty choices. */
+    private static final String STREAM = """
+            data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"openai/gpt-oss-20b","choices":[{"index":0,"delta":{"role":"assistant","content":""},"finish_reason":null}]}
+
+            data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"openai/gpt-oss-20b","choices":[{"index":0,"delta":{"content":"Hello"},"finish_reason":null}]}
+
+            data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"openai/gpt-oss-20b","choices":[{"index":0,"delta":{"content":" there!"},"finish_reason":null}]}
+
+            data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"openai/gpt-oss-20b","choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}
+
+            data: {"id":"chatcmpl-1","object":"chat.completion.chunk","created":1,"model":"openai/gpt-oss-20b","choices":[],"usage":{"prompt_tokens":9,"completion_tokens":12,"total_tokens":21}}
+
+            data: [DONE]
+
+            """;
+
+    @Test
+    void streamsTextPiecesAndCollectsFinishReasonAndUsage() {
+        wm.stubFor(post("/openai/v1/chat/completions").willReturn(aResponse()
+                .withHeader("Content-Type", "text/event-stream").withBody(STREAM)));
+        List<String> pieces = new ArrayList<>();
+        StreamProgress progress = new StreamProgress(pieces::add);
+
+        adapter.stream(command("gsk_test", null), progress);
+
+        assertThat(pieces).containsExactly("Hello", " there!");
+        assertThat(progress.toResult()).isEqualTo(new ChatResult("Hello there!", "stop", new TokenCounts(9, 12)));
+    }
+
+    @Test
+    void streamRequestAsksForUsageInTheLastChunk() {
+        wm.stubFor(post("/openai/v1/chat/completions").willReturn(aResponse()
+                .withHeader("Content-Type", "text/event-stream").withBody(STREAM)));
+
+        adapter.stream(command("gsk_test", null), new StreamProgress(text -> { }));
+
+        wm.verify(postRequestedFor(urlEqualTo("/openai/v1/chat/completions"))
+                .withHeader("Authorization", equalTo("Bearer gsk_test"))
+                .withRequestBody(equalToJson("""
+                        { "model": "openai/gpt-oss-20b", "messages": "${json-unit.ignore}", "max_tokens": 256,
+                          "stream": true, "stream_options": { "include_usage": true } }
+                        """)));
+    }
+
+    @Test
+    void streamErrorStatusBecomesProviderException() {
+        wm.stubFor(post("/openai/v1/chat/completions").willReturn(aResponse().withStatus(429)
+                .withBody("{\"error\":{\"message\":\"rate limited\"}}")));
+
+        assertThatThrownBy(() -> adapter.stream(command("gsk_test", null), new StreamProgress(text -> { })))
+                .isInstanceOf(ProviderException.class)
+                .hasMessageContaining("429");
     }
 }

@@ -4,6 +4,7 @@ import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import java.util.List;
 import java.util.stream.Collectors;
+import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
@@ -17,14 +18,16 @@ import org.springframework.web.client.RestClient;
 public class GeminiAdapter implements ProviderAdapter {
 
     private static final String GENERATE_PATH = "/v1beta/models/{model}:generateContent";
+    private static final String STREAM_PATH = "/v1beta/models/{model}:streamGenerateContent?alt=sse";
     private static final String USER_ROLE = "user";
     private static final String MODEL_ROLE = "model";
-    private static final String BLOCKED = "blocked";
 
     private final RestClient restClient;
+    private final ProviderStreams streams;
 
-    public GeminiAdapter(RestClient providerRestClient) {
+    public GeminiAdapter(RestClient providerRestClient, ProviderStreams streams) {
         this.restClient = providerRestClient;
+        this.streams = streams;
     }
 
     @Override
@@ -35,19 +38,44 @@ public class GeminiAdapter implements ProviderAdapter {
     @Override
     public ChatResult chat(ChatCommand command) {
         ProviderSettings provider = command.provider();
-        Request request = toRequest(command);
         Response response = ProviderCalls.call(provider.name(), () -> restClient.post()
                 .uri(ProviderCalls.url(provider.baseUrl(), GENERATE_PATH), command.providerModel())
-                .headers(headers -> {
-                    if (provider.hasApiKey()) {
-                        headers.set("x-goog-api-key", provider.apiKey());
-                    }
-                })
+                .headers(headers -> authorize(headers, provider))
                 .contentType(MediaType.APPLICATION_JSON)
-                .body(request)
+                .body(toRequest(command))
                 .retrieve()
                 .body(Response.class));
         return toResult(provider.name(), response);
+    }
+
+    @Override
+    public void stream(ChatCommand command, StreamProgress progress) {
+        ProviderSettings provider = command.provider();
+        RestClient.RequestHeadersSpec<?> request = streams.client().post()
+                .uri(ProviderCalls.url(provider.baseUrl(), STREAM_PATH), command.providerModel())
+                .headers(headers -> authorize(headers, provider))
+                .contentType(MediaType.APPLICATION_JSON)
+                .body(toRequest(command));
+        streams.read(provider.name(), request, progress, data -> onEvent(provider.name(), data, progress));
+    }
+
+    /** Each event is a full response for the new text; usage counts are running totals, so the last one wins. */
+    private static void onEvent(String providerName, String data, StreamProgress progress) {
+        Response response = ProviderJson.read(providerName, data, Response.class);
+        if (response.candidates() != null && !response.candidates().isEmpty()) {
+            Candidate candidate = response.candidates().getFirst();
+            progress.text(textOf(candidate));
+            progress.finishReason(candidate.finishReason());
+        } else if (response.promptFeedback() != null && response.promptFeedback().blockReason() != null) {
+            progress.blocked();
+        }
+        progress.usage(usage(response));
+    }
+
+    private static void authorize(HttpHeaders headers, ProviderSettings provider) {
+        if (provider.hasApiKey()) {
+            headers.set("x-goog-api-key", provider.apiKey());
+        }
     }
 
     private static Request toRequest(ChatCommand command) {
@@ -65,17 +93,23 @@ public class GeminiAdapter implements ProviderAdapter {
     private static ChatResult toResult(String providerName, Response response) {
         if (response.candidates() == null || response.candidates().isEmpty()) {
             if (response.promptFeedback() != null && response.promptFeedback().blockReason() != null) {
-                return new ChatResult("", BLOCKED, usage(response));
+                return new ChatResult("", FinishReasons.BLOCKED, usage(response));
             }
             throw new ProviderException("Provider '" + providerName + "' returned no answer");
         }
         Candidate candidate = response.candidates().getFirst();
-        String content = candidate.content() == null || candidate.content().parts() == null ? ""
-                : candidate.content().parts().stream()
-                        .filter(part -> part.text() != null && !Boolean.TRUE.equals(part.thought()))
-                        .map(ReplyPart::text)
-                        .collect(Collectors.joining());
-        return new ChatResult(content, FinishReasons.normalize(candidate.finishReason()), usage(response));
+        return new ChatResult(textOf(candidate), FinishReasons.normalize(candidate.finishReason()), usage(response));
+    }
+
+    /** The answer text of a candidate; thought parts are left out. */
+    private static String textOf(Candidate candidate) {
+        if (candidate.content() == null || candidate.content().parts() == null) {
+            return "";
+        }
+        return candidate.content().parts().stream()
+                .filter(part -> part.text() != null && !Boolean.TRUE.equals(part.thought()))
+                .map(ReplyPart::text)
+                .collect(Collectors.joining());
     }
 
     private static TokenCounts usage(Response response) {

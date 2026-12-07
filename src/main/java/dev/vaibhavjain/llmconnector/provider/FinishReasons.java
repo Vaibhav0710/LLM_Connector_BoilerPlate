@@ -5,6 +5,9 @@ import java.util.Locale;
 /** Maps each provider's finish reason to one vocabulary: {@code stop}, {@code length}, or the raw value in lower case. */
 final class FinishReasons {
 
+    /** The provider refused the prompt (e.g. Gemini's {@code promptFeedback.blockReason}). */
+    static final String BLOCKED = "blocked";
+
     private FinishReasons() {
     }
 

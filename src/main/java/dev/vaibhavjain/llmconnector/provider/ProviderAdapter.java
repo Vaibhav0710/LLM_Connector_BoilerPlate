@@ -12,4 +12,14 @@ public interface ProviderAdapter {
      * @throws ProviderTimeoutException when the provider does not answer in time
      */
     ChatResult chat(ChatCommand command);
+
+    /**
+     * Streams the reply into {@code progress}, which passes each piece of text on as it arrives. Returns when the
+     * stream ends; the result is then {@code progress.toResult()}. An exception thrown by the progress listener
+     * stops the stream and is rethrown unchanged.
+     *
+     * @throws ProviderException on an error reply, a connection failure or an unusable event
+     * @throws ProviderTimeoutException when the provider goes silent for longer than the idle timeout
+     */
+    void stream(ChatCommand command, StreamProgress progress);
 }

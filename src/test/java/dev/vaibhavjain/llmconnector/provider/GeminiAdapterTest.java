@@ -15,6 +15,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.github.tomakehurst.wiremock.junit5.WireMockExtension;
 import java.util.List;
+import java.util.ArrayList;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.RegisterExtension;
 
@@ -44,7 +45,7 @@ class GeminiAdapterTest {
             }
             """;
 
-    private final GeminiAdapter adapter = new GeminiAdapter(TestRestClients.standard());
+    private final GeminiAdapter adapter = new GeminiAdapter(TestRestClients.standard(), TestRestClients.streams());
 
     private ChatCommand command(List<ChatMessage> messages, Double temperature) {
         ProviderSettings provider = new ProviderSettings(
@@ -144,5 +145,44 @@ class GeminiAdapterTest {
         assertThatThrownBy(() -> adapter.chat(command(List.of(new ChatMessage(ChatRole.USER, "Hi")), null)))
                 .isInstanceOf(ProviderException.class)
                 .hasMessageContaining("403");
+    }
+
+    private static final String STREAM_PATH = "/v1beta/models/gemini-3.5-flash:streamGenerateContent";
+
+    /** With alt=sse each event is a GenerateContentResponse; usage counts grow and the last one is final. */
+    private static final String STREAM = """
+            data: {"candidates":[{"content":{"parts":[{"text":"Hello"}],"role":"model"},"index":0}],"usageMetadata":{"promptTokenCount":8,"totalTokenCount":8},"modelVersion":"gemini-3.5-flash"}
+
+            data: {"candidates":[{"content":{"parts":[{"text":" there!"}],"role":"model"},"finishReason":"STOP","index":0}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":5,"thoughtsTokenCount":27,"totalTokenCount":40},"modelVersion":"gemini-3.5-flash"}
+
+            """;
+
+    @Test
+    void streamsPartsFromTheSseEndpointWithTheKeyInAHeader() {
+        wm.stubFor(post(urlPathEqualTo(STREAM_PATH)).willReturn(aResponse()
+                .withHeader("Content-Type", "text/event-stream").withBody(STREAM)));
+        List<String> pieces = new ArrayList<>();
+        StreamProgress progress = new StreamProgress(pieces::add);
+
+        adapter.stream(command(List.of(new ChatMessage(ChatRole.USER, "Hi")), null), progress);
+
+        assertThat(pieces).containsExactly("Hello", " there!");
+        assertThat(progress.toResult()).isEqualTo(new ChatResult("Hello there!", "stop", new TokenCounts(8, 32)));
+        wm.verify(postRequestedFor(urlPathEqualTo(STREAM_PATH))
+                .withQueryParam("alt", equalTo("sse"))
+                .withQueryParam("key", absent())
+                .withHeader("x-goog-api-key", equalTo("AIza-test")));
+    }
+
+    @Test
+    void streamedBlockedPromptEndsAsBlocked() {
+        wm.stubFor(post(urlPathEqualTo(STREAM_PATH)).willReturn(aResponse()
+                .withHeader("Content-Type", "text/event-stream")
+                .withBody("data: {\"promptFeedback\":{\"blockReason\":\"SAFETY\"},\"usageMetadata\":{\"promptTokenCount\":8,\"totalTokenCount\":8}}\n\n")));
+        StreamProgress progress = new StreamProgress(text -> { });
+
+        adapter.stream(command(List.of(new ChatMessage(ChatRole.USER, "Hi")), null), progress);
+
+        assertThat(progress.toResult()).isEqualTo(new ChatResult("", "blocked", new TokenCounts(8, 0)));
     }
 }

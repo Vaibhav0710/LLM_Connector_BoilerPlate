@@ -13,6 +13,10 @@ class ProviderRegistryTest {
         public ChatResult chat(ChatCommand command) {
             return new ChatResult("", "stop", null);
         }
+
+        @Override
+        public void stream(ChatCommand command, StreamProgress progress) {
+        }
     }
 
     private static final FakeAdapter OPENAI = new FakeAdapter(ProviderType.OPENAI_COMPATIBLE);
