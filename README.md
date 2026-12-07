@@ -12,6 +12,10 @@ prompts. No service has to know each provider's API.
 [Getting API keys](#getting-api-keys) · [API](#api) · [Configuration](#configuration) ·
 [Security](#security) · [Known limits](#known-limits) · [Troubleshooting](#troubleshooting) · [Roadmap](#roadmap)
 
+**Deeper docs:** [requirements](docs/PRD.md) · [architecture](docs/ARCHITECTURE.md) · [database](docs/DATABASE.md) ·
+[security](docs/SECURITY.md) · [API formats](docs/DESIGN_SYSTEM.md) · [code style](docs/CODE_STYLE.md) ·
+[testing](docs/TESTING.md) · [project log](docs/BLACKBOOK.md)
+
 ## Why
 
 Every provider has its own request format, streaming format and error shape, and most of them (OpenAI, Anthropic,
