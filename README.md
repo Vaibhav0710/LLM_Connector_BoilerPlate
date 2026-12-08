@@ -47,9 +47,27 @@ your service ◄──────────── reply + token usage ◄─�
 
 ### 1. Requirements
 
-- **Java 21** (`java -version`)
-- **PostgreSQL** installed locally (any recent version; developed on 18). Docker is not needed.
-- Maven is not needed: the project ships the Maven wrapper (`./mvnw`, or `mvnw.cmd` on Windows).
+| Tool | Needed for | Get it | Check |
+|---|---|---|---|
+| **Java 21** (JDK) | building and running | [Eclipse Temurin 21](https://adoptium.net/temurin/releases/?version=21) | `java -version` |
+| **PostgreSQL** (any recent version; developed on 18) | the usage ledger | [postgresql.org/download](https://www.postgresql.org/download/) | `psql --version` |
+| **Ollama** (optional) | the default model `local-qwen`, free and without a key | [ollama.com/download](https://ollama.com/download), then `ollama pull qwen3.5:4b` | `ollama list` |
+| **Git** | cloning | [git-scm.com](https://git-scm.com/downloads) | `git --version` |
+
+- Docker is not needed. Maven is not needed either: the project ships the Maven wrapper (`./mvnw`, or `mvnw.cmd`
+  on Windows).
+- Without Ollama the app still starts, but calls to `local-qwen` fail with `502` until it runs. To use a hosted
+  model instead, add its key (see [Getting API keys](#getting-api-keys)) and name that model in your requests.
+- **Windows PowerShell 5.1:** `curl` there is an alias for `Invoke-WebRequest`, not real curl. Use `curl.exe` for
+  simple calls, and `Invoke-RestMethod` for calls with a JSON body (examples in step 5). Git Bash and WSL have real
+  curl.
+
+Get the code:
+
+```bash
+git clone https://github.com/Vaibhav0710/LLM_Connector_BoilerPlate.git
+cd LLM_Connector_BoilerPlate
+```
 
 ### 2. Create the databases
 
@@ -94,7 +112,7 @@ From the project folder (the app reads `.env` from the folder it is started in):
 Check it is up. The health check includes the database connection:
 
 ```bash
-curl http://127.0.0.1:8080/actuator/health
+curl http://127.0.0.1:8080/actuator/health        # PowerShell 5.1: curl.exe ...
 # {"groups":["liveness","readiness"],"status":"UP"}
 ```
 
@@ -106,15 +124,48 @@ curl http://127.0.0.1:8080/api/v1/models
 
 On the first start the app creates its `token_usage` table itself (Flyway). Stop it with `Ctrl+C`.
 
-### 5. Run the tests
+### 5. Send your first prompt
+
+With the app running and Ollama started, send a message to the default model:
 
 ```bash
-./mvnw verify                          # all tests + coverage report in target/site/jacoco/index.html
+curl -X POST http://127.0.0.1:8080/api/v1/chat \
+  -H "Content-Type: application/json" \
+  -d '{"messages":[{"role":"user","content":"Say hello in five words."}]}'
+```
+
+Windows PowerShell 5.1 (it breaks the quotes in inline JSON for `curl.exe`, so use `Invoke-RestMethod`):
+
+```powershell
+$body = '{"messages":[{"role":"user","content":"Say hello in five words."}]}'
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8080/api/v1/chat -ContentType 'application/json' -Body $body
+```
+
+The reply holds the text and the tokens used. `qwen3.5:4b` is a reasoning model: on a laptop a short answer can
+take a minute and use a few thousand tokens of hidden thinking. If you set `maxTokens` too low, the thinking uses
+it all and you get empty `content` with `finishReason: "length"`. Call `GET /api/v1/models` again to see the usage
+counted (for models with a budget).
+
+### 6. Run the tests
+
+```bash
+./mvnw clean verify                    # all tests + coverage report in target/site/jacoco/index.html
 ./mvnw test -Dtest=SomeTestClass       # one test class
 ./mvnw test -Dtest='SomeTestClass#someMethod'   # one test method
 ```
 
-The tests use the `llm_connector_test` database from step 2, never the app's own database.
+The tests use the `llm_connector_test` database from step 2, never the app's own database. Use `clean`: without
+it, reports from deleted or renamed tests stay in `target/` and inflate the counts.
+
+### 7. Build a jar (optional)
+
+```bash
+./mvnw clean package                   # runs the tests too; add -DskipTests to skip them
+java -jar target/llm-connector-0.1.0-SNAPSHOT.jar
+```
+
+Start the jar from the project folder too, so it finds `.env`. Elsewhere, set the settings as real environment
+variables instead (see [Environment variables](#environment-variables)).
 
 ## Getting API keys
 
@@ -404,6 +455,11 @@ Keys are read only from the environment, and prompt text is never logged.
 | `database "llm_connector" does not exist` | Run the SQL in step 2. |
 | `Connection refused` on port 5432 | PostgreSQL isn't running, or runs on another host or port. Check `DB_HOST` / `DB_PORT`. On Windows, start the `postgresql-x64-<version>` service. |
 | `Port 8080 was already in use` | Another program uses the port. Set `SERVER_PORT` in `.env`. |
+| `./mvnw: Permission denied` (macOS, Linux) | Run `chmod +x mvnw` once, or use `sh mvnw ...`. |
+| PowerShell: `Invoke-WebRequest : A parameter cannot be found that matches parameter name 'X'` | `curl` is an alias in Windows PowerShell 5.1. Type `curl.exe`, or use `Invoke-RestMethod` (see step 5). |
+| `400 Failed to read request` from `curl.exe` in PowerShell | PowerShell 5.1 broke the quotes in the inline JSON. Use the `Invoke-RestMethod` form from step 5. |
+| `502` with `Provider 'ollama' could not be reached` | Ollama isn't running, or the model isn't pulled. Start Ollama and run `ollama pull qwen3.5:4b`. |
+| Empty `content` with `finishReason: "length"` | A reasoning model spent `maxTokens` on hidden thinking. Raise `maxTokens` or leave it out (default 4096). |
 | `psql: command not found` (Windows) | Use the full path: `"C:\Program Files\PostgreSQL\<version>\bin\psql.exe"`. |
 
 ## Roadmap

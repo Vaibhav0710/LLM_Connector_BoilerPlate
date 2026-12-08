@@ -51,6 +51,20 @@ estimates per model, a configurable budget time zone, and a reservation scheme f
 
 ## Part 2: Log (newest first)
 
+### 2026-12-08: README setup gaps closed
+- **Why:** a read-through as a new cloner found steps that would fail on the first try.
+- **Fixed:** `mvnw` is now committed as executable (it was `100644`, so `./mvnw` gave "Permission denied" on macOS
+  and Linux); requirements table with install links (Temurin 21, PostgreSQL, Ollama, Git) and a clone step; new
+  "Send your first prompt" step; test command is `./mvnw clean verify`; new jar build-and-run step; five
+  troubleshooting rows.
+- **Checked live before documenting:** `./mvnw clean package -DskipTests` then `java -jar` from the project folder
+  (reads `.env`, health UP, `/chat` answered from Ollama). In Windows PowerShell 5.1, `curl` is an alias for
+  `Invoke-WebRequest` (error "A parameter cannot be found that matches parameter name 'X'"), and `curl.exe` with
+  inline JSON gets `400 Failed to read request` because PowerShell breaks the quotes; `Invoke-RestMethod` with a
+  `$body` string works, so the README shows that form.
+- **Lesson:** `qwen3.5:4b` used 3,538 completion tokens (hidden thinking) for a five-word reply, and with
+  `maxTokens: 800` it returned empty `content` with `finishReason: "length"`. The README now warns about this.
+
 ### 2026-12-08: MIT license
 - **Decision (owner):** MIT, so teams can clone and use the template in their own services, commercial ones
   included, with only the copyright notice to keep. Apache-2.0 was the alternative (adds a patent grant); MIT was

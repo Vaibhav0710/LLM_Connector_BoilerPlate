@@ -10,7 +10,7 @@ JaCoCo. WireMock 3.13.2 (`wiremock-standalone`) stands in for the providers.
 ## Running
 
 ```bash
-./mvnw verify                                   # all tests + coverage report at target/site/jacoco/index.html
+./mvnw clean verify                             # all tests + coverage report at target/site/jacoco/index.html
 ./mvnw test -Dtest=ModelCatalogTest             # one class
 ./mvnw test -Dtest='ModelCatalogTest#resolve*'  # matching methods
 ```
