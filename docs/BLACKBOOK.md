@@ -51,6 +51,21 @@ estimates per model, a configurable budget time zone, and a reservation scheme f
 
 ## Part 2: Log (newest first)
 
+### 2026-12-08: Gemini adapter checked live
+- **What:** with a free AI Studio key in `.env`, the shipped `gemini-flash` model (`gemini-3.5-flash`) was called
+  through the running jar. Four calls, all `200`: `/chat` with a system message (5 s), `/chat/stream` (10 s: one
+  `:keep-alive` while the model was thinking, three `delta` events, then `done` with usage), a multi-turn
+  conversation chosen with `?model=` (answered "42" from the earlier turn, so `assistant` → `model` role mapping
+  works), and `maxTokens: 30` (empty `content`, `finishReason: "length"`, mapped from Gemini's `MAX_TOKENS`).
+- **Checked:** four `COMPLETED` ledger rows totalling 903 tokens, matching `used` in `GET /api/v1/models`; the key
+  appears 0 times in the app log; no warnings.
+- **Seen:** completion tokens include Gemini's thinking (288 for a one-sentence answer), as designed
+  (`totalTokenCount − promptTokenCount`).
+- **Doc fix:** the real stream writes `data: {...}` (with a space); the README example showed `data:{...}`. Both are
+  valid SSE; the example now matches the real output.
+- **Still open:** Anthropic is tested only against WireMock (needs a paid key). Free tiers mostly limit requests per
+  day (Gemini 3.5 Flash: 20, as copied from the AI Studio rate-limit page on 2026-12-07, not re-checked), which the connector's token budgets do not cover.
+
 ### 2026-12-08: README setup gaps closed
 - **Why:** a read-through as a new cloner found steps that would fail on the first try.
 - **Fixed:** `mvnw` is now committed as executable (it was `100644`, so `./mvnw` gave "Permission denied" on macOS

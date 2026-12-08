@@ -54,7 +54,7 @@ It is a template to fork and own, not a hosted product or a library.
 | F7 | `POST /api/v1/chat`: model chosen from body `model`, else `?model=`, else `llm.default-model`; returns reply, finish reason and usage | Done |
 | F8 | Errors are RFC 9457 `ProblemDetail`: 400 validation, 404 unknown model, 409 no key, 429 budget spent (with `Retry-After`), 502 provider error, 504 provider timeout | Done |
 | F9 | `maxTokens` defaults to `llm.default-max-tokens` (4096) | Done |
-| F10 | Three adapters: OpenAI-compatible, Anthropic, Gemini | Done (only OpenAI-compatible checked live, against Ollama; Anthropic and Gemini against WireMock) |
+| F10 | Three adapters: OpenAI-compatible, Anthropic, Gemini | Done (OpenAI-compatible checked live against Ollama, Gemini live against `gemini-3.5-flash`; Anthropic only against WireMock) |
 | F11 | `POST /api/v1/chat/stream`: SSE `delta` events, then `done` with usage, or `error`; aborted and usage-less streams are still recorded | Done |
 | F12 | Optional caller auth: if `CONNECTOR_API_KEYS` is set, every `/api/**` request needs a matching `X-API-Key` (constant-time compare), else `401` | Done |
 

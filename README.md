@@ -5,8 +5,9 @@ API keys, and every service you own can list the available models, see how many 
 prompts. No service has to know each provider's API.
 
 > **Status: all planned features work** (`GET /api/v1/models`, `POST /api/v1/chat`, `POST /api/v1/chat/stream`,
-> token budgets, optional caller keys). Checked end to end against a local Ollama model; the Anthropic and Gemini
-> adapters are tested only against mock servers that use the providers' documented response formats (no keys were used). See the [Roadmap](#roadmap).
+> token budgets, optional caller keys). Checked end to end against a local Ollama model and Google Gemini
+> (`gemini-3.5-flash`, free tier). The Anthropic adapter is tested only against mock servers that use Anthropic's
+> documented response formats (no key was used). See the [Roadmap](#roadmap).
 
 **Contents:** [Why](#why) · [How it works](#how-it-works) · [Getting started](#getting-started) ·
 [Getting API keys](#getting-api-keys) · [API](#api) · [Configuration](#configuration) ·
@@ -292,10 +293,10 @@ curl -N -X POST http://127.0.0.1:8080/api/v1/chat/stream \
 :keep-alive
 
 event:delta
-data:{"text":"Rows rest"}
+data: {"text":"Rows rest"}
 
 event:done
-data:{"requestId":"...","model":"local-qwen","finishReason":"stop","usage":{"promptTokens":14,"completionTokens":19,"totalTokens":33}}
+data: {"requestId":"...","model":"local-qwen","finishReason":"stop","usage":{"promptTokens":14,"completionTokens":19,"totalTokens":33}}
 ```
 
 - Errors found before the stream starts (bad body, unknown model, no key, budget used up) come back as normal HTTP
@@ -472,6 +473,8 @@ Keys are read only from the environment, and prompt text is never logged.
 - [x] Optional caller API keys (`CONNECTOR_API_KEYS` / `X-API-Key`)
 - [x] End-to-end check of `/chat` against a real local model (Ollama), including a live `429`
 - [x] End-to-end check of `/chat/stream` (a 93 s stream, keep-alives, and a mid-stream hang-up recorded as aborted)
+- [x] End-to-end check of the Gemini adapter against the real API (`/chat`, `/chat/stream`, multi-turn, `length`)
+- [ ] End-to-end check of the Anthropic adapter (needs a paid key)
 
 ## Tech stack
 

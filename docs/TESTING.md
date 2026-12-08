@@ -64,8 +64,8 @@ Status 2026-12-08: **147 tests in 21 classes, all passing (`./mvnw clean verify`
 - Provider adapters are tested against WireMock, with response bodies shaped exactly as in each provider's
   official docs. Never invent fields.
 - Only local Ollama can be tested live without a paid or personal key. Reports must say which adapters were tested
-  only against WireMock. As of 2026-12-08: OpenAI-compatible checked live against Ollama; Anthropic and Gemini only
-  against WireMock (no keys).
+  only against WireMock. As of 2026-12-08: OpenAI-compatible checked live against Ollama, Gemini checked live
+  against `gemini-3.5-flash` (free key); Anthropic only against WireMock (no key).
 - Adapter tests use a 5 s read timeout so a cold first call never fails; only timeout tests use a short one.
 - Stream timing is tested against a real JDK `HttpServer`, not WireMock: WireMock's chunked dribble holds the whole
   body back, so it cannot show the difference between a steady stream and a silent one (found 2026-12-08).
